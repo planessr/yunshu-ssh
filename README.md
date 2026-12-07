@@ -10,7 +10,7 @@
 
 | 目录 | 说明 |
 | --- | --- |
-| `clients/desktop` | Windows 客户端（Electron + ssh2），本地直连 SSH / SFTP，可打包成免安装 exe |
+| `clients/desktop` | Windows 客户端（Electron + ssh2），本地直连 SSH / SFTP，可打包免安装版和双击安装版 |
 | `clients/android` | 安卓 App（原生 WebView 外壳 + JSch 原生 SSH 桥），可打包成 APK |
 | `clients/shared/ui` | 两个客户端共用的一套界面（xterm.js 终端 + 主机/文件/历史面板） |
 | `server` | 同步后端（Node + Express + SQLite），同时保留网页管理面板 |
@@ -61,7 +61,8 @@ npm start           # 默认 8022 端口，首次打开网页端完成初始化
 cd clients/desktop
 npm ci
 npm start                 # 本机调试
-npm run pack:win          # 产出 dist/YunshuSSH-win32-x64（Windows 上会带图标与版本信息）
+npm run pack:win          # 产出免安装版 dist/YunshuSSH-win32-x64
+npm run dist:win          # 产出双击安装版 release/yunshu-ssh-setup-*.exe（NSIS）
 ```
 
 在 Linux/macOS 上交叉打包 Windows 版不需要 Wine；如需自定义图标与 exe 版本信息，请在 Windows 上执行打包。
