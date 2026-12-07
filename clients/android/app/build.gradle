@@ -2,6 +2,15 @@ plugins {
     id 'com.android.application'
 }
 
+def signingProps = new Properties()
+def signingPropsFile = file("${rootDir}/keys/signing.properties")
+if (signingPropsFile.exists()) signingPropsFile.withInputStream { signingProps.load(it) }
+
+def releaseStore = System.getenv('YUNSHU_KEYSTORE') ?: "${rootDir}/keys/yunshu-release.jks"
+def releaseStorePass = System.getenv('YUNSHU_KEYSTORE_PASSWORD') ?: signingProps.getProperty('storePassword', '')
+def releaseKeyPass = System.getenv('YUNSHU_KEY_PASSWORD') ?: signingProps.getProperty('keyPassword', '')
+def releaseKeyAlias = System.getenv('YUNSHU_KEY_ALIAS') ?: signingProps.getProperty('keyAlias', 'yunshu')
+
 android {
     namespace 'com.yunshu.ssh'
     compileSdk 34
@@ -14,10 +23,20 @@ android {
         versionName '1.1.0'
     }
 
+    signingConfigs {
+        release {
+            storeFile file(releaseStore)
+            storePassword releaseStorePass
+            keyAlias releaseKeyAlias
+            keyPassword releaseKeyPass
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (file(releaseStore).exists()) signingConfig signingConfigs.release
         }
         debug {
             applicationIdSuffix ''
