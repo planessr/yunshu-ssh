@@ -2,11 +2,6 @@ name: build-clients
 
 on:
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: '发布到指定 tag（如 v1.1.0）；留空只构建不发布'
-        required: false
-        default: ''
   push:
     tags: ['v*']
 
@@ -83,11 +78,13 @@ jobs:
           path: clients/android/app/build/outputs/apk/release/app-release.apk
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     needs: [windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: v1.1.0
+      RELEASE_VERSION: 1.1.0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -103,28 +100,21 @@ jobs:
           name: yunshu-ssh-android-signed
           path: artifacts/android
       - name: Prepare release assets
-        env:
-          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          VERSION="${TAG#v}"
           mkdir -p out
-          cp artifacts/portable/*.zip "out/yunshu-ssh-windows-${VERSION}.zip"
-          cp artifacts/installer/*.exe "out/yunshu-ssh-setup-${VERSION}.exe"
-          cp artifacts/android/app-release.apk "out/yunshu-ssh-${VERSION}.apk"
+          cp artifacts/portable/*.zip "out/yunshu-ssh-windows-${RELEASE_VERSION}.zip"
+          cp artifacts/installer/*.exe "out/yunshu-ssh-setup-${RELEASE_VERSION}.exe"
+          cp artifacts/android/app-release.apk "out/yunshu-ssh-${RELEASE_VERSION}.apk"
           cd server
-          zip -qr "../out/yunshu-sync-server-${VERSION}.zip" . -x "node_modules/*" "data/*" "*.log"
+          zip -qr "../out/yunshu-sync-server-${RELEASE_VERSION}.zip" . -x "node_modules/*" "data/*" "*.log"
           cd ..
           cp server/scripts/install.sh out/install.sh
           cd out
-          sha256sum * > "SHA256SUMS-${VERSION}.txt"
+          sha256sum * > "SHA256SUMS-${RELEASE_VERSION}.txt"
           ls -lh
-      - name: Publish GitHub Release
+      - name: Upload every build to the existing release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          VERSION="${TAG#v}"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "云枢 SSH ${VERSION}" --notes "Windows 安装版：yunshu-ssh-setup-${VERSION}.exe；免安装版：yunshu-ssh-windows-${VERSION}.zip；安卓：yunshu-ssh-${VERSION}.apk；服务端：yunshu-sync-server-${VERSION}.zip（含 install.sh）。"
-          fi
-          gh release upload "$TAG" out/* --clobber
+          gh release view "$RELEASE_TAG" >/dev/null
+          gh release upload "$RELEASE_TAG" out/* --clobber
