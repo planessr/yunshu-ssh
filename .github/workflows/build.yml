@@ -2,6 +2,11 @@ name: build-clients
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '发布到指定 tag（如 v1.1.0）；留空只构建不发布'
+        required: false
+        default: ''
   push:
     tags: ['v*']
 
@@ -19,6 +24,12 @@ jobs:
       - name: Package portable Windows app
         working-directory: clients/desktop
         run: npm run pack:win
+      - name: Zip portable Windows app
+        working-directory: clients/desktop
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          Compress-Archive -Path dist/YunshuSSH-win32-x64 -DestinationPath "dist/yunshu-ssh-windows-$v.zip" -Force
       - name: Build Windows installer
         working-directory: clients/desktop
         run: npm run dist:win
@@ -26,7 +37,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: yunshu-ssh-windows-portable
-          path: clients/desktop/dist/YunshuSSH-win32-x64
+          path: clients/desktop/dist/yunshu-ssh-windows-*.zip
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
@@ -70,3 +81,50 @@ jobs:
         with:
           name: yunshu-ssh-android-signed
           path: clients/android/app/build/outputs/apk/release/app-release.apk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: yunshu-ssh-windows-portable
+          path: artifacts/portable
+      - uses: actions/download-artifact@v4
+        with:
+          name: yunshu-ssh-windows-installer
+          path: artifacts/installer
+      - uses: actions/download-artifact@v4
+        with:
+          name: yunshu-ssh-android-signed
+          path: artifacts/android
+      - name: Prepare release assets
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          mkdir -p out
+          cp artifacts/portable/*.zip "out/yunshu-ssh-windows-${VERSION}.zip"
+          cp artifacts/installer/*.exe "out/yunshu-ssh-setup-${VERSION}.exe"
+          cp artifacts/android/app-release.apk "out/yunshu-ssh-${VERSION}.apk"
+          cd server
+          zip -qr "../out/yunshu-sync-server-${VERSION}.zip" . -x "node_modules/*" "data/*" "*.log"
+          cd ..
+          cp server/scripts/install.sh out/install.sh
+          cd out
+          sha256sum * > "SHA256SUMS-${VERSION}.txt"
+          ls -lh
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "云枢 SSH ${VERSION}" --notes "Windows 安装版：yunshu-ssh-setup-${VERSION}.exe；免安装版：yunshu-ssh-windows-${VERSION}.zip；安卓：yunshu-ssh-${VERSION}.apk；服务端：yunshu-sync-server-${VERSION}.zip（含 install.sh）。"
+          fi
+          gh release upload "$TAG" out/* --clobber
