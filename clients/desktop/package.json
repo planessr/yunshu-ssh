@@ -1,0 +1,21 @@
+{
+  "name": "yunshu-ssh",
+  "productName": "云枢 SSH",
+  "version": "1.0.0",
+  "description": "云枢 SSH —— Windows 桌面 SSH 客户端（本地直连 + 多端同步）",
+  "main": "main.js",
+  "author": "Yunshu",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "pack:win": "npm run prepare-ui && electron-packager . YunshuSSH --platform=win32 --arch=x64 --out=dist --overwrite --app-version=1.0.0 --ignore=dist --prune=true",
+    "prepare-ui": "node scripts/prepare-ui.js"
+  },
+  "dependencies": {
+    "ssh2": "^1.17.0"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "@electron/packager": "^20.3.1"
+  }
+}

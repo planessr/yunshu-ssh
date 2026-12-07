@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<title>云枢 SSH</title>
+<link rel="stylesheet" href="xterm.css" />
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <header class="brand">
+      <div class="logo">›_</div>
+      <div class="brand-text">
+        <b>云枢 SSH</b>
+        <span id="syncBadge" class="badge off">本地</span>
+      </div>
+      <button class="icon-btn" id="btnSettings" title="设置">⚙</button>
+    </header>
+
+    <div class="searchbox">
+      <input id="search" placeholder="搜索主机 / 分组" autocomplete="off" />
+      <button class="icon-btn" id="btnAdd" title="新建主机">＋</button>
+    </div>
+
+    <div id="hostList" class="host-list"></div>
+
+    <footer class="side-foot">
+      <button class="ghost" id="btnHistory">命令历史</button>
+      <button class="ghost" id="btnTransfers">传输记录</button>
+    </footer>
+  </aside>
+
+  <main id="main">
+    <div id="tabs" class="tabs">
+      <button class="icon-btn only-mobile" id="btnMenu" title="主机列表">☰</button>
+    </div>
+    <div id="stage" class="stage">
+      <div id="welcome" class="welcome">
+        <div class="welcome-logo">›_</div>
+        <h1>云枢 SSH</h1>
+        <p>本地直连，凭据只存在这台设备上；登录同步账号后，主机、命令历史和传输记录在 Windows 与安卓之间自动同步。</p>
+        <div class="welcome-actions">
+          <button class="primary" id="btnWelcomeAdd">新建第一台主机</button>
+          <button class="ghost" id="btnWelcomeSync">登录同步账号</button>
+        </div>
+        <div class="kbd-hint">Ctrl/⌘ + K 快速搜索主机 · Ctrl/⌘ + T 新建标签</div>
+      </div>
+    </div>
+
+    <aside id="sidePanel" class="side-panel">
+      <div class="panel-head">
+        <div class="panel-tabs">
+          <button data-panel="files" class="active">文件</button>
+          <button data-panel="snippets">命令</button>
+          <button data-panel="info">信息</button>
+        </div>
+        <button class="icon-btn" id="btnClosePanel">✕</button>
+      </div>
+      <div class="panel-body" id="panelFiles">
+        <div class="pathbar">
+          <button class="icon-btn" id="btnUp" title="上一级">↑</button>
+          <input id="pathInput" spellcheck="false" />
+          <button class="icon-btn" id="btnRefresh" title="刷新">⟳</button>
+          <button class="icon-btn" id="btnMkdir" title="新建目录">＋</button>
+        </div>
+        <div id="fileList" class="file-list"></div>
+        <div class="panel-foot">
+          <input type="file" id="filePicker" multiple hidden />
+          <button class="ghost" id="btnUpload">上传文件</button>
+          <span id="transferHint" class="hint"></span>
+        </div>
+      </div>
+      <div class="panel-body" id="panelSnippets" hidden>
+        <div class="snippet-add">
+          <input id="snipInput" placeholder="常用命令，回车保存" />
+          <button class="icon-btn" id="btnAddSnip">＋</button>
+        </div>
+        <div id="snippetList" class="file-list"></div>
+      </div>
+      <div class="panel-body" id="panelInfo" hidden>
+        <div id="hostInfo" class="info-list"></div>
+      </div>
+    </aside>
+
+    <div id="keybar" class="keybar" hidden></div>
+    <div id="statusbar" class="statusbar">
+      <span id="statusHost">未连接</span>
+      <span class="dot-sep">·</span>
+      <span id="statusText">就绪</span>
+      <span class="spacer"></span>
+      <span id="statusLatency"></span>
+    </div>
+  </main>
+</div>
+
+<div id="modalRoot" class="modal-root" hidden>
+  <div class="modal-mask"></div>
+  <div class="modal" id="modalBox"></div>
+</div>
+
+<div id="toasts" class="toasts"></div>
+
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="bridge-android.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

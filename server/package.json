@@ -1,0 +1,29 @@
+{
+  "name": "yunshu-ssh",
+  "version": "1.0.0",
+  "description": "云枢 SSH —— 自托管的多端同步 Web SSH 客户端（终端 / SFTP / 命令历史 / 传输记录）",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "keywords": [
+    "ssh",
+    "webssh",
+    "terminal",
+    "sftp",
+    "tmux",
+    "self-hosted"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.22.3",
+    "ssh2": "^1.16.0",
+    "ws": "^8.23.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  }
+}

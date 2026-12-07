@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>云枢 SSH · 多端同步终端</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="boot" class="boot">
+  <div class="boot-mark">⌘</div>
+  <div class="boot-text">云枢 SSH</div>
+</div>
+
+<!-- 登录 / 初始化 -->
+<section id="authView" class="auth hidden">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <div class="auth-logo">⌘</div>
+      <div>
+        <h1>云枢 SSH</h1>
+        <p class="muted">一个地址，所有设备同一个终端工作台</p>
+      </div>
+    </div>
+    <form id="loginForm" class="auth-form">
+      <label>用户名<input id="loginUser" autocomplete="username" placeholder="用户名" required></label>
+      <label>密码<input id="loginPass" type="password" autocomplete="current-password" placeholder="密码" required></label>
+      <button class="btn primary block" type="submit">登录</button>
+      <div id="loginErr" class="form-err"></div>
+    </form>
+    <div id="authSwitch" class="auth-switch hidden">
+      <button type="button" class="link-btn" id="showRegister">有邀请码？注册新账号</button>
+    </div>
+    <form id="registerForm" class="auth-form hidden">
+      <p class="auth-hint">填写管理员给的邀请码即可开通账号。免费版含 5 台主机、2 台设备。</p>
+      <label>邀请码<input id="regCode" placeholder="8 位邀请码" maxlength="8" autocomplete="off" required></label>
+      <label>用户名<input id="regUser" autocomplete="username" placeholder="2-32 位字母数字" required></label>
+      <label>密码<input id="regPass" type="password" autocomplete="new-password" placeholder="至少 8 位" required></label>
+      <button class="btn primary block" type="submit">注册并登录</button>
+      <div id="regErr" class="form-err"></div>
+      <button type="button" class="link-btn" id="backLogin">返回登录</button>
+    </form>
+    <form id="setupForm" class="auth-form hidden">
+      <p class="auth-hint">首次使用，先创建一个管理员账号。所有主机凭据都会加密保存在这台服务器上，任何设备登录后即可看到同一份数据。</p>
+      <label>用户名<input id="setupUser" autocomplete="username" placeholder="2-32 位字母数字" required></label>
+      <label>密码<input id="setupPass" type="password" autocomplete="new-password" placeholder="至少 8 位" required></label>
+      <label>确认密码<input id="setupPass2" type="password" autocomplete="new-password" placeholder="再输入一次" required></label>
+      <button class="btn primary block" type="submit">创建并进入</button>
+      <div id="setupErr" class="form-err"></div>
+    </form>
+  </div>
+  <div class="auth-foot">本地部署 · 凭据 AES-256-GCM 加密 · 数据只存在你自己的服务器</div>
+</section>
+
+<!-- 主界面 -->
+<div id="appRoot" class="app hidden">
+  <aside id="sidebar" class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">⌘</div>
+      <div class="brand-text">
+        <strong>云枢 SSH</strong>
+        <span id="brandSub">多端同步工作台</span>
+      </div>
+      <button class="icon-btn only-mobile" data-act="toggle-sidebar" title="收起">✕</button>
+    </div>
+
+    <div class="search-wrap">
+      <span class="search-ico">⌕</span>
+      <input id="hostSearch" placeholder="搜索主机 / 分组 / 地址" autocomplete="off">
+    <button class="icon-btn small" id="addHostBtn" title="新建主机">＋</button>
+    </div>
+
+    <nav id="hostList" class="host-list"></nav>
+
+    <div class="side-foot">
+      <div class="foot-grid">
+        <button class="foot-btn" data-drawer="history"><span>⟲</span>历史</button>
+        <button class="foot-btn" data-drawer="transfers"><span>⇅</span>传输</button>
+        <button class="foot-btn" data-drawer="devices"><span>▣</span>设备<i id="deviceDot" class="dot"></i></button>
+        <button class="foot-btn" data-drawer="settings"><span>⚙</span>设置</button>
+        <button class="foot-btn hidden" data-drawer="members" id="membersBtn"><span>◈</span>成员</button>
+      </div>
+      <div class="user-line"><span id="userName">—</span><button class="link-btn" id="logoutBtn">退出</button></div>
+    </div>
+  </aside>
+
+  <div id="mobileMask" class="mobile-mask"></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" data-act="toggle-sidebar">☰</button>
+      <div id="tabs" class="tabs"></div>
+      <div class="top-actions">
+        <span id="syncBadge" class="sync-badge" title="多端同步状态"><i></i><em>同步中</em></span>
+        <button class="icon-btn" id="sftpToggle" title="文件管理">SFTP</button>
+        <button class="icon-btn" id="newTabBtn" title="新开终端">＋</button>
+      </div>
+    </header>
+
+    <div class="stage">
+      <div id="termArea" class="term-area">
+        <div id="welcome" class="welcome">
+          <div class="welcome-inner">
+            <div class="welcome-logo">⌘</div>
+            <h2>选一台主机，开始工作</h2>
+            <p class="muted">终端会话默认使用 tmux 持久化：笔记本上跑到一半，换手机打开同一台主机，接着往下敲。</p>
+            <div class="welcome-actions">
+              <button class="btn primary" id="welcomeAdd">新建主机</button>
+              <button class="btn ghost" id="welcomeImport">导入 ssh config</button>
+            </div>
+            <div class="welcome-tips">
+              <span>切换设备自动同步</span><span>凭据加密存储</span><span>文件双向传输</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside id="sftpPanel" class="sftp-panel hidden">
+        <div class="panel-head">
+          <div class="panel-title">文件管理</div>
+          <div class="panel-actions">
+            <button class="icon-btn small" id="sftpRefresh" title="刷新">⟳</button>
+            <button class="icon-btn small" id="sftpClose" title="关闭">✕</button>
+          </div>
+        </div>
+        <div class="path-row">
+          <button class="icon-btn small" id="sftpUp" title="上一级">↑</button>
+          <button class="icon-btn small" id="sftpHome" title="根目录">/</button>
+          <div id="sftpPath" class="path-view">/</div>
+        </div>
+        <div class="sftp-toolbar">
+          <button class="chip" id="sftpUploadBtn">上传</button>
+          <button class="chip" id="sftpMkdirBtn">新建目录</button>
+          <button class="chip" id="sftpNewFileBtn">新建文件</button>
+          <input type="file" id="sftpUploadInput" multiple hidden>
+        </div>
+        <div id="sftpHint" class="panel-hint">选择左侧主机后即可浏览文件</div>
+        <div id="sftpList" class="sftp-list"></div>
+        <div class="panel-foot">
+          <span id="sftpCount" class="muted"></span>
+          <span id="sftpStat" class="muted"></span>
+        </div>
+      </aside>
+    </div>
+
+    <div id="keybar" class="keybar">
+      <button data-key="ctrl" class="k">Ctrl</button>
+      <button data-key="alt" class="k">Alt</button>
+      <button data-key="esc" class="k">Esc</button>
+      <button data-key="tab" class="k">Tab</button>
+      <button data-key="up" class="k">↑</button>
+      <button data-key="down" class="k">↓</button>
+      <button data-key="left" class="k">←</button>
+      <button data-key="right" class="k">→</button>
+      <button data-key="ctrlc" class="k">^C</button>
+      <button data-key="ctrld" class="k">^D</button>
+      <button data-key="paste" class="k">粘贴</button>
+      <button data-key="kbd" class="k">键盘</button>
+    </div>
+
+    <footer class="statusbar">
+      <span id="sbHost" class="sb-item">未连接</span>
+      <span id="sbLatency" class="sb-item muted"></span>
+      <span class="spacer"></span>
+      <span id="sbDevice" class="sb-item muted"></span>
+      <span id="sbClock" class="sb-item muted"></span>
+    </footer>
+  </main>
+</div>
+
+<div id="drawerMask" class="drawer-mask hidden"></div>
+<aside id="drawer" class="drawer hidden">
+  <header class="drawer-head">
+    <h3 id="drawerTitle">标题</h3>
+    <button class="icon-btn small" id="drawerClose">✕</button>
+  </header>
+  <div id="drawerBody" class="drawer-body"></div>
+</aside>
+
+<div id="modalMask" class="modal-mask hidden"></div>
+<div id="modal" class="modal hidden">
+  <header class="modal-head"><h3 id="modalTitle">标题</h3><button class="icon-btn small" id="modalClose">✕</button></header>
+  <div id="modalBody" class="modal-body"></div>
+</div>
+
+<div id="toasts" class="toasts"></div>
+
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/vendor/addon-web-links.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
