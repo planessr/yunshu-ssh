@@ -1,0 +1,113 @@
+'use strict';
+const { DatabaseSync } = require('node:sqlite');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT UNIQUE NOT NULL,
+  pwd_hash TEXT NOT NULL,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  device_id TEXT,
+  ip TEXT, ua TEXT,
+  created_at TEXT NOT NULL,
+  last_seen TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS hosts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  host TEXT NOT NULL,
+  port INTEGER NOT NULL DEFAULT 22,
+  username TEXT NOT NULL,
+  auth_type TEXT NOT NULL DEFAULT 'password',
+  secret_enc TEXT,
+  passphrase_enc TEXT,
+  group_name TEXT DEFAULT '默认',
+  color TEXT DEFAULT '#3ddc97',
+  note TEXT DEFAULT '',
+  persistent INTEGER NOT NULL DEFAULT 1,
+  fingerprint TEXT,
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  last_used TEXT
+);
+
+CREATE TABLE IF NOT EXISTS history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  host_id INTEGER,
+  host_name TEXT,
+  command TEXT NOT NULL,
+  cwd TEXT,
+  device TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS transfers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  host_id INTEGER,
+  host_name TEXT,
+  direction TEXT NOT NULL,
+  name TEXT NOT NULL,
+  remote_path TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'running',
+  error TEXT,
+  device TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  name TEXT,
+  platform TEXT,
+  ua TEXT,
+  last_seen TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_blobs (
+  user_id INTEGER PRIMARY KEY,
+  data TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS prefs (
+  user_id INTEGER PRIMARY KEY,
+  json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_history_user ON history(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_transfers_user ON transfers(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_hosts_user ON hosts(user_id);
+`;
+
+function open(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const db = new DatabaseSync(path.join(dataDir, 'webssh.db'));
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec(SCHEMA);
+  return {
+    raw: db,
+    get: (sql, ...p) => db.prepare(sql).get(...p),
+    all: (sql, ...p) => db.prepare(sql).all(...p),
+    run: (sql, ...p) => db.prepare(sql).run(...p),
+    exec: (sql) => db.exec(sql),
+  };
+}
+
+module.exports = { open };

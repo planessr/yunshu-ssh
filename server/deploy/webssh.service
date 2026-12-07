@@ -1,0 +1,24 @@
+[Unit]
+Description=Yunshu SSH - multi-device web terminal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=webssh
+Group=webssh
+WorkingDirectory=/opt/webssh
+Environment=NODE_ENV=production
+Environment=PORT=8022
+Environment=WEBSSH_DATA=/opt/webssh/data
+ExecStart=/usr/bin/node src/server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/webssh/data
+
+[Install]
+WantedBy=multi-user.target

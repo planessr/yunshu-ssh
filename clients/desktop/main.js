@@ -1,0 +1,152 @@
+const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const ssh = require('./ssh');
+const sftp = require('./sftp');
+
+const VERSION = '1.0.0';
+let win = null;
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 900,
+    minHeight: 560,
+    backgroundColor: '#070a0e',
+    title: '云枢 SSH',
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false,
+      additionalArguments: ['--app-version=' + VERSION]
+    }
+  });
+
+  const localUi = path.join(__dirname, 'renderer', 'ui', 'index.html');
+  const sharedUi = path.join(__dirname, '..', 'shared', 'ui', 'index.html');
+  win.loadFile(fs.existsSync(localUi) ? localUi : sharedUi);
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.on('closed', () => { win = null; });
+
+  // 仅用于自动化截图验证：YUNSHU_SHOT=/path/to.png
+  if (process.env.YUNSHU_SHOT) {
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        try {
+          const img = await win.webContents.capturePage();
+          fs.writeFileSync(process.env.YUNSHU_SHOT, img.toPNG());
+        } catch (e) { console.error(e); }
+        app.quit();
+      }, 2200);
+    });
+  }
+}
+
+function emit(event) {
+  if (win && !win.isDestroyed()) win.webContents.send('ssh:event', event);
+}
+
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' }
+      ]
+    },
+    {
+      label: '视图',
+      submenu: [{ role: 'reload', label: '重新加载' }, { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' }, { role: 'resetZoom', label: '实际大小' }, { role: 'zoomIn', label: '放大' }, { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' }, { role: 'togglefullscreen', label: '全屏' }]
+    }
+  ]));
+
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => { try { sftp.disposeAll(); } catch {} });
+
+/* ----------------------------- IPC ----------------------------- */
+ipcMain.handle('app:info', () => ({ version: VERSION, platform: process.platform }));
+
+ipcMain.handle('ssh:connect', (e, opts) => {
+  const sid = ssh.startSession(opts, emit);
+  return { sid };
+});
+ipcMain.on('ssh:write', (e, { sid, data }) => ssh.write(sid, data));
+ipcMain.on('ssh:resize', (e, { sid, cols, rows }) => ssh.resize(sid, cols, rows));
+ipcMain.on('ssh:close', (e, { sid }) => ssh.close(sid));
+ipcMain.handle('ssh:test', (e, host) => ssh.testConnection(host));
+
+ipcMain.handle('sftp:list', (e, { host, dir }) => sftp.list(host, dir));
+ipcMain.handle('sftp:read-text', (e, { host, remote, max }) => sftp.readText(host, remote, max));
+ipcMain.handle('sftp:write-text', (e, { host, remote, text }) => sftp.writeText(host, remote, text));
+ipcMain.handle('sftp:mkdir', (e, { host, remote }) => sftp.mkdir(host, remote));
+ipcMain.handle('sftp:rename', (e, { host, from, to }) => sftp.rename(host, from, to));
+ipcMain.handle('sftp:remove', (e, { host, remote, isDir }) => sftp.remove(host, remote, isDir));
+ipcMain.handle('sftp:write-chunk', (e, { host, remote, base64, offset, done }) => sftp.writeChunk(host, remote, base64, offset, done));
+ipcMain.handle('sftp:download', async (e, { host, remote, name }) => {
+  const dir = app.getPath('downloads');
+  return sftp.download(host, remote, name, dir);
+});
+
+ipcMain.handle('sync:request', async (e, { url, method, path: p, token, body }) => {
+  const target = String(url || '').replace(/\/+$/, '') + p;
+  try {
+    const res = await fetch(target, {
+      method: method || 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(20000)
+    });
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
+    return { status: res.status, data };
+  } catch (err) {
+    return { status: 0, data: { error: '无法连接同步服务：' + (err.message || err) } };
+  }
+});
+
+ipcMain.handle('clipboard:read', () => clipboard.readText());
+ipcMain.handle('clipboard:write', (e, text) => { clipboard.writeText(String(text || '')); });
+
+ipcMain.handle('backup:export', async (e, json) => {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出备份',
+    defaultPath: path.join(app.getPath('documents'), `yunshu-ssh-backup-${stamp}.json`),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  fs.writeFileSync(r.filePath, json, 'utf8');
+  return { path: r.filePath };
+});
+
+ipcMain.handle('backup:import', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '导入备份',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return fs.readFileSync(r.filePaths[0], 'utf8');
+});

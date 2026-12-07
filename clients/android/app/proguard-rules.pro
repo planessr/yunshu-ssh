@@ -1,0 +1,2 @@
+-keep class com.jcraft.jsch.** { *; }
+-keep class com.yunshu.ssh.** { *; }
