@@ -105,6 +105,30 @@ sudo apt install tmux
 
 同一台主机的 tmux 会话名是 `wssh-<用户ID>-<主机ID>`，多个设备同时打开会共享同一个画面，尺寸跟随当前设备。
 
+## 客户端同步接口
+
+Windows / 安卓客户端不依赖浏览器 Cookie，用长期令牌访问。令牌可在网页后台“设备”面板里随时踢下线。
+
+```http
+POST /api/token
+{"username":"admin","password":"***","deviceId":"win-01","deviceName":"desktop"}
+→ {"ok":true,"token":"...","user":{"id":1,"username":"admin"}}
+
+GET /api/sync
+Authorization: Bearer <token>
+→ {"updatedAt":"2026-...","blob":"{\"v\":1,\"hosts\":[...],...}"}
+
+PUT /api/sync
+Authorization: Bearer <token>
+{"blob":"...","baseUpdatedAt":"2026-..."}
+→ {"ok":true,"updatedAt":"..."}
+→ 409 表示其他设备先写入，响应里带服务端最新 blob，客户端合并后再提交
+```
+
+`blob` 是客户端的一整包快照：主机与密钥、命令历史、常用命令、传输记录。服务端用 AES-256-GCM 加密后落库，只在认证通过后原样返回；合并冲突按每条记录的 `updatedAt` 取新，删除的主机会保留 90 天墓碑，避免旧设备把它同步回来。
+
+客户端侧只需要在「设置 → 登录同步账号」里填服务地址、用户名、密码，之后改动会自动推送，启动时自动拉取。
+
 ## 安全设计
 
 | 项目 | 做法 |
