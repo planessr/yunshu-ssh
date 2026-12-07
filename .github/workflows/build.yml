@@ -16,13 +16,22 @@ jobs:
       - name: Install deps
         working-directory: clients/desktop
         run: npm ci
-      - name: Package Windows app
+      - name: Package portable Windows app
         working-directory: clients/desktop
         run: npm run pack:win
-      - uses: actions/upload-artifact@v4
+      - name: Build Windows installer
+        working-directory: clients/desktop
+        run: npm run dist:win
+      - name: Upload portable Windows app
+        uses: actions/upload-artifact@v4
         with:
-          name: yunshu-ssh-windows
+          name: yunshu-ssh-windows-portable
           path: clients/desktop/dist/YunshuSSH-win32-x64
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: yunshu-ssh-windows-installer
+          path: clients/desktop/release/yunshu-ssh-setup-*.exe
 
   android:
     runs-on: ubuntu-latest

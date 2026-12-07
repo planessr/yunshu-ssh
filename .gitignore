@@ -16,3 +16,5 @@ clients/android/*.iml
 *.zip
 .tmp-tool-results/
 clients/dist/
+
+clients/desktop/release/

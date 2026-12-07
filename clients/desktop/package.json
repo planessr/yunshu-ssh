@@ -9,13 +9,60 @@
   "scripts": {
     "start": "electron .",
     "pack:win": "npm run prepare-ui && electron-packager . YunshuSSH --platform=win32 --arch=x64 --out=dist --overwrite --ignore=dist --prune=true",
-    "prepare-ui": "node scripts/prepare-ui.js"
+    "prepare-ui": "node scripts/prepare-ui.js",
+    "dist:win": "npm run prepare-ui && electron-builder --win nsis --x64"
   },
   "dependencies": {
     "ssh2": "^1.17.0"
   },
   "devDependencies": {
+    "@electron/packager": "^20.3.1",
     "electron": "^45.6.1",
-    "@electron/packager": "^20.3.1"
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.yunshu.ssh",
+    "productName": "云枢 SSH",
+    "copyright": "Copyright © 2026 Yunshu",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "ssh.js",
+      "sftp.js",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "yunshu-ssh-setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "云枢 SSH",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
+    },
+    "npmRebuild": false
   }
 }
