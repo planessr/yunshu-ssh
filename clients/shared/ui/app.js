@@ -17,7 +17,7 @@ if (!native) {
 
 /* ------------------------------ 状态 ------------------------------ */
 const DEFAULTS = () => ({
-  hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [],
+  hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [], deletedPacks: [], sideView: 'hosts',
   deviceId: 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
   settings: { fontSize: 13, sync: { url: '', token: '', username: '', lastSyncAt: '', serverUpdatedAt: '' } }
 });
@@ -28,10 +28,14 @@ function load() {
     const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!raw) return DEFAULTS();
     const d = DEFAULTS();
-    return {
+    const out = {
       ...d, ...raw,
       settings: { ...d.settings, ...(raw.settings || {}), sync: { ...d.settings.sync, ...((raw.settings||{}).sync||{}) } }
     };
+    out.snippets = normalizePacks(out.snippets);
+    if (!Array.isArray(out.deletedPacks)) out.deletedPacks = [];
+    if (out.sideView !== 'packs') out.sideView = 'hosts';
+    return out;
   } catch { return DEFAULTS(); }
 }
 let persistTimer = null;
@@ -86,6 +90,20 @@ function confirmBox(title, text, okText) {
       (close) => {
         $('#mNo').onclick = () => { close(); resolve(false); };
         $('#mYes').onclick = () => { close(); resolve(true); };
+      });
+  });
+}
+
+function promptBox(title, label, value = '', placeholder = '') {
+  return new Promise((resolve) => {
+    openModal(`<h2>${esc(title)}</h2>
+      <div class="field"><label>${esc(label)}</label><input id="pbVal" value="${esc(value)}" placeholder="${esc(placeholder)}"></div>
+      <div class="modal-actions"><button class="ghost" id="pbNo">取消</button><button class="primary" id="pbYes">确定</button></div>`,
+      (close) => {
+        const val = () => $('#pbVal').value.trim();
+        $('#pbNo').onclick = () => { close(); resolve(null); };
+        $('#pbYes').onclick = () => { const v = val(); close(); resolve(v); };
+        $('#pbVal').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = val(); close(); resolve(v); } };
       });
   });
 }
@@ -174,6 +192,7 @@ function snapshot() {
     deletedHosts: state.deletedHosts.filter((d) => Date.now() - new Date(d.updatedAt).getTime() < 90 * 864e5),
     history: state.history.slice(0, 500),
     snippets: state.snippets,
+    deletedPacks: state.deletedPacks.filter((d) => Date.now() - new Date(d.updatedAt).getTime() < 90 * 864e5),
     transfers: state.transfers.slice(0, 200)
   };
 }
@@ -200,9 +219,43 @@ function mergeSnapshot(remote) {
   state.hosts = [...hosts.values()];
   state.deletedHosts = [...dels.values()];
   state.history = mergeList(state.history, remote.history, 500);
-  state.snippets = mergeList(state.snippets, remote.snippets, 200);
+  mergePacks(normalizePacks(remote.snippets), remote.deletedPacks);
   state.transfers = mergeList(state.transfers, remote.transfers, 200);
 }
+function normalizePacks(list) {
+  const arr = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (arr.every((p) => Array.isArray(p.commands))) return arr;
+  const flat = arr.filter((s) => s && s.text);
+  if (!flat.length) return [];
+  const at = new Date().toISOString();
+  return [{
+    id: 'p_legacy',
+    name: '常用指令',
+    commands: flat.map((s, i) => ({ id: s.id || 'c_' + i, text: s.text })),
+    createdAt: at, updatedAt: at
+  }];
+}
+
+function mergePacks(remotePacks, remoteDeleted) {
+  const local = new Map(state.snippets.map((p) => [p.id, p]));
+  const dels = new Map((state.deletedPacks || []).map((d) => [d.id, d]));
+  for (const rp of remotePacks || []) {
+    if (!rp || !rp.id || !Array.isArray(rp.commands)) continue;
+    const cur = local.get(rp.id), del = dels.get(rp.id);
+    if (del && (rp.updatedAt || '') > (del.updatedAt || '')) { dels.delete(rp.id); local.set(rp.id, rp); continue; }
+    if (!cur || (rp.updatedAt || '') >= (cur.updatedAt || '')) local.set(rp.id, rp);
+  }
+  for (const rd of remoteDeleted || []) {
+    if (!rd || !rd.id) continue;
+    const cur = local.get(rd.id);
+    if (cur && (rd.updatedAt || '') > (cur.updatedAt || '')) { local.delete(rd.id); dels.set(rd.id, rd); }
+    const d = dels.get(rd.id);
+    if (!d || (rd.updatedAt || '') > (d.updatedAt || '')) dels.set(rd.id, rd);
+  }
+  state.snippets = [...local.values()].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 100);
+  state.deletedPacks = [...dels.values()];
+}
+
 function mergeList(a, b, cap) {
   const map = new Map();
   for (const x of [...(b || []), ...(a || [])]) if (x && x.id) map.set(x.id, x);
@@ -211,12 +264,25 @@ function mergeList(a, b, cap) {
 
 /* ------------------------------ 主机 ------------------------------ */
 let activeFilter = '';
+
+function setSideView(view) {
+  state.sideView = view === 'packs' ? 'packs' : 'hosts';
+  $('.side-tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.side === state.sideView));
+  $('#search').placeholder = state.sideView === 'packs' ? '搜索指令包 / 指令' : '搜索主机 / 分组';
+  $('#btnAdd').title = state.sideView === 'packs' ? '新建指令包' : '新建主机';
+  persist();
+}
+function renderSide() {
+  setSideView(state.sideView);
+  if (state.sideView === 'packs') renderPacks(); else renderHosts();
+}
 function filteredHosts() {
   const q = activeFilter.trim().toLowerCase();
   if (!q) return state.hosts;
   return state.hosts.filter((h) => [h.name, h.host, h.username, h.group].some((v) => String(v || '').toLowerCase().includes(q)));
 }
 function renderHosts() {
+  if (state.sideView === 'packs') return renderPacks();
   const list = $('#hostList');
   const items = filteredHosts();
   if (!items.length) {
@@ -249,6 +315,127 @@ function connectedHostIds() {
   for (const t of tabs.values()) if (t.status === 'connected') s.add(t.hostId);
   return s;
 }
+
+/* ------------------------------ 快捷指令包 ------------------------------ */
+const packCollapsed = new Set();
+
+function filteredPacks() {
+  const q = activeFilter.trim().toLowerCase();
+  const packs = state.snippets;
+  if (!q) return packs;
+  return packs.filter((p) => (p.name || '').toLowerCase().includes(q)
+    || (p.commands || []).some((c) => (c.text || '').toLowerCase().includes(q)));
+}
+
+function renderPacks() {
+  const list = $('#hostList');
+  const packs = filteredPacks();
+  if (!packs.length) {
+    list.innerHTML = state.snippets.length
+      ? '<div class="empty-hosts">没有匹配的指令包</div>'
+      : '<div class="empty-hosts">还没有指令包<br>点右上角 ＋ 新建一个</div>';
+    return;
+  }
+  list.innerHTML = packs.map((p) => {
+    const open = !packCollapsed.has(p.id);
+    return `<div class="pack-card">
+      <div class="pack-head" data-pack-toggle="${esc(p.id)}">
+        <span class="pack-caret">${open ? '▾' : '▸'}</span>
+        <span class="pack-name">${esc(p.name || '未命名')}</span>
+        <span class="pack-count">${(p.commands || []).length}</span>
+        <button class="pack-tool" data-pack-rename="${esc(p.id)}" title="重命名">✎</button>
+        <button class="pack-tool" data-pack-del="${esc(p.id)}" title="删除">✕</button>
+      </div>
+      ${open ? `<div class="pack-body">
+        ${(p.commands || []).length ? p.commands.map((c) => `<div class="pack-cmd" data-run-cmd="${esc(c.id)}" data-pack="${esc(p.id)}">
+          <span class="cmd-text">${esc(c.text)}</span>
+          <button class="pack-tool" data-cmd-del="${esc(c.id)}" data-pack="${esc(p.id)}" title="删除指令">✕</button>
+        </div>`).join('') : '<div class="pack-empty">还没有指令，点下面添加</div>'}
+        <button class="pack-add" data-add-cmd="${esc(p.id)}">＋ 添加指令</button>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+async function addPack() {
+  const name = await promptBox('新建指令包', '例如：Nginx 运维、数据库巡检', '', '指令包名称');
+  if (!name) return;
+  const p = { id: 'p_' + Date.now().toString(36), name, commands: [], createdAt: nowIso(), updatedAt: nowIso() };
+  state.snippets.unshift(p);
+  state.sideView = 'packs';
+  persist(); setSideView('packs'); renderSide(); syncApi.schedule();
+  toast('已创建，点「添加指令」往里加命令', 'ok');
+}
+
+async function addCommand(packId) {
+  const pack = state.snippets.find((p) => p.id === packId);
+  if (!pack) return;
+  const text = await promptBox('添加指令', `添加到「${pack.name}」，执行时会自动回车`, '', '例如：systemctl restart nginx');
+  if (!text) return;
+  pack.commands = pack.commands || [];
+  pack.commands.push({ id: 'c_' + Date.now().toString(36), text });
+  pack.updatedAt = nowIso();
+  persist(); renderPacks(); syncApi.schedule();
+}
+
+function runSnippet(text) {
+  const t = activeTab();
+  if (!t) return toast('请先连接一台主机，再选指令', 'err');
+  if (t.status !== 'connected') return toast('终端还没连上，稍等一下', 'err');
+  native.write(t.sid, String(text).replace(/\r?\n/g, '\r') + '\r');
+  toast('已执行', 'ok');
+}
+
+$('#hostList').addEventListener('click', async (e) => {
+  if (state.sideView !== 'packs') return;
+  const delCmd = e.target.closest('[data-cmd-del]');
+  if (delCmd) {
+    e.stopPropagation();
+    const pack = state.snippets.find((p) => p.id === delCmd.dataset.pack);
+    if (!pack) return;
+    pack.commands = (pack.commands || []).filter((c) => c.id !== delCmd.dataset.cmdDel);
+    pack.updatedAt = nowIso();
+    persist(); renderPacks(); syncApi.schedule();
+    return;
+  }
+  const run = e.target.closest('[data-run-cmd]');
+  if (run) {
+    const pack = state.snippets.find((p) => p.id === run.dataset.pack);
+    const cmd = pack && (pack.commands || []).find((c) => c.id === run.dataset.runCmd);
+    if (cmd) runSnippet(cmd.text);
+    return;
+  }
+  const add = e.target.closest('[data-add-cmd]');
+  if (add) { addCommand(add.dataset.addCmd); return; }
+  const rename = e.target.closest('[data-pack-rename]');
+  if (rename) {
+    e.stopPropagation();
+    const pack = state.snippets.find((p) => p.id === rename.dataset.packRename);
+    if (!pack) return;
+    const name = await promptBox('重命名指令包', '指令包名称', pack.name || '', '');
+    if (!name) return;
+    pack.name = name; pack.updatedAt = nowIso();
+    persist(); renderPacks(); syncApi.schedule();
+    return;
+  }
+  const delPack = e.target.closest('[data-pack-del]');
+  if (delPack) {
+    e.stopPropagation();
+    const pack = state.snippets.find((p) => p.id === delPack.dataset.packDel);
+    if (!pack) return;
+    if (!(await confirmBox('删除指令包', `确定删除「${pack.name}」及其中 ${(pack.commands || []).length} 条指令？`, '删除'))) return;
+    state.snippets = state.snippets.filter((p) => p.id !== pack.id);
+    state.deletedPacks.push({ id: pack.id, updatedAt: nowIso() });
+    persist(); renderPacks(); syncApi.schedule();
+    return;
+  }
+  const toggle = e.target.closest('[data-pack-toggle]');
+  if (toggle) {
+    const id = toggle.dataset.packToggle;
+    if (packCollapsed.has(id)) packCollapsed.delete(id); else packCollapsed.add(id);
+    renderPacks();
+  }
+});
 
 $('#hostList').addEventListener('click', (e) => {
   const more = e.target.closest('[data-more]');
@@ -759,26 +946,33 @@ $('#btnTransfers').onclick = () => {
     (close) => { $('#mClose').onclick = close; });
 };
 
-/* ------------------------------ 常用命令 ------------------------------ */
+/* ------------------------------ 常用命令（右侧面板） ------------------------------ */
 function renderSnippets() {
-  $('#snippetList').innerHTML = state.snippets.length ? state.snippets.map((s) => `
-    <div class="file-row" data-snip="${esc(s.id)}"><span class="fi">›</span><span class="fname">${esc(s.text)}</span>
-      <button class="fact" data-del="${esc(s.id)}">✕</button></div>`).join('') : '<div class="empty-hosts">保存几条常用命令，点一下就能执行</div>';
+  const packs = state.snippets;
+  $('#snippetList').innerHTML = packs.length ? packs.map((p) => `
+    <div class="group-title">${esc(p.name || '未命名')} · ${(p.commands || []).length}</div>
+    ${(p.commands || []).map((c) => `<div class="file-row" data-panel-pack="${esc(p.id)}" data-panel-cmd="${esc(c.id)}">
+      <span class="fi">›</span><span class="fname">${esc(c.text)}</span></div>`).join('')}
+  `).join('') : '<div class="empty-hosts">左侧「快捷指令」里新建指令包，点指令就能执行</div>';
 }
 $('#btnAddSnip').onclick = () => {
   const v = $('#snipInput').value.trim(); if (!v) return;
-  state.snippets.unshift({ id: 's_' + Date.now().toString(36), text: v });
-  state.snippets = state.snippets.slice(0, 200);
+  let pack = state.snippets.find((p) => p.name === '常用指令') || state.snippets[0];
+  if (!pack) {
+    pack = { id: 'p_' + Date.now().toString(36), name: '常用指令', commands: [], createdAt: nowIso(), updatedAt: nowIso() };
+    state.snippets.unshift(pack);
+  }
+  pack.commands = pack.commands || [];
+  pack.commands.push({ id: 'c_' + Date.now().toString(36), text: v });
+  pack.updatedAt = nowIso();
   $('#snipInput').value = ''; persist(); renderSnippets(); syncApi.schedule();
 };
 $('#snipInput').onkeydown = (e) => { if (e.key === 'Enter') $('#btnAddSnip').click(); };
 $('#snippetList').onclick = (e) => {
-  const del = e.target.closest('[data-del]');
-  if (del) { state.snippets = state.snippets.filter((s) => s.id !== del.dataset.del); persist(); renderSnippets(); return; }
-  const row = e.target.closest('[data-snip]'); if (!row) return;
-  const snip = state.snippets.find((s) => s.id === row.dataset.snip);
-  const t = activeTab(); if (!t) return toast('请先打开终端', 'err');
-  if (snip) native.write(t.sid, snip.text + '\r');
+  const row = e.target.closest('[data-panel-pack]'); if (!row) return;
+  const pack = state.snippets.find((p) => p.id === row.dataset.panelPack);
+  const cmd = pack && (pack.commands || []).find((c) => c.id === row.dataset.panelCmd);
+  if (cmd) runSnippet(cmd.text);
 };
 
 /* ------------------------------ 设置 ------------------------------ */
@@ -872,11 +1066,18 @@ function openSyncModal(mode = 'login', preset = {}) {
 function toggleSidebar() { $('#sidebar').classList.toggle('open'); }
 function closeSidebar() { if (window.innerWidth <= 860) $('#sidebar').classList.remove('open'); }
 
-$('#btnAdd').onclick = () => hostModal(null);
+$('#btnAdd').onclick = () => { if (state.sideView === 'packs') addPack(); else hostModal(null); };
 $('#btnWelcomeAdd').onclick = () => hostModal(null);
 $('#btnWelcomeSync').onclick = () => openSyncModal();
 $('#btnSettings').onclick = () => settingsModal();
-$('#search').oninput = (e) => { activeFilter = e.target.value; renderHosts(); };
+$('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
+$('.side-tabs').onclick = (e) => {
+  const b = e.target.closest('[data-side]');
+  if (!b) return;
+  activeFilter = ''; $('#search').value = '';
+  setSideView(b.dataset.side);
+  renderSide();
+};
 
 document.addEventListener('click', (e) => {
   if (window.innerWidth > 860) return;

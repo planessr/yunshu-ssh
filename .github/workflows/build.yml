@@ -32,7 +32,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Build APK
         working-directory: clients/android
         run: |

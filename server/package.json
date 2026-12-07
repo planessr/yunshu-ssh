@@ -1,6 +1,6 @@
 {
   "name": "yunshu-ssh",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "云枢 SSH —— 自托管的多端同步 Web SSH 客户端（终端 / SFTP / 命令历史 / 传输记录）",
   "main": "src/server.js",
   "scripts": {

@@ -21,7 +21,17 @@
 sudo bash scripts/install.sh
 ```
 
-自动装 Node 22、tmux，创建系统用户，装进 `/opt/yunshu-ssh` 并用 systemd 托管，结束时打印访问地址。改端口：`sudo PORT=8080 bash scripts/install.sh`。
+不带参数会进入中文菜单，可选：安装/重装、更新到最新版、重启、查看状态、卸载。也可以直接指定动作：
+
+```bash
+sudo bash scripts/install.sh install    # 安装
+sudo bash scripts/install.sh update     # 拉取 GitHub 最新代码并保留 data
+sudo bash scripts/install.sh restart
+sudo bash scripts/install.sh status
+sudo bash scripts/install.sh uninstall  # 卸载前自动备份 data
+```
+
+自动装 Node 22、tmux，创建系统用户，装进 `/opt/yunshu-ssh` 并用 systemd 托管，结束时打印访问地址。改端口：`sudo PORT=8080 bash scripts/install.sh install`。更新和卸载都会先备份数据库到 `/var/backups/`。
 
 ### 方式一：Docker（推荐）
 

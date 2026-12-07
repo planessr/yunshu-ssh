@@ -46,6 +46,22 @@ button { cursor: pointer; }
 }
 .icon-btn:hover { background: var(--bg-3); color: var(--text); border-color: var(--line); }
 
+.side-tabs { display: flex; gap: 4px; padding: 2px 12px 8px; }
+.side-tabs button { flex: 1; height: 30px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.side-tabs button.active { color: var(--text); background: #0d131a; border-color: var(--line); }
+.pack-card { margin: 0 8px 8px; border: 1px solid var(--line); border-radius: 9px; background: #0b1117; overflow: hidden; }
+.pack-head { display: flex; align-items: center; gap: 7px; padding: 9px 10px; cursor: pointer; }
+.pack-head .pack-caret { color: var(--muted); font-size: 11px; width: 10px; }
+.pack-head .pack-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-head .pack-count { color: var(--muted-2); font-size: 11px; }
+.pack-tool { border: 0; background: transparent; color: var(--muted-2); font-size: 12px; padding: 2px 4px; cursor: pointer; }
+.pack-tool:hover { color: var(--danger); }
+.pack-body { border-top: 1px solid var(--line); padding: 6px; }
+.pack-cmd { display: flex; align-items: center; gap: 6px; padding: 8px; border-radius: 7px; cursor: pointer; }
+.pack-cmd:hover { background: #111a22; }
+.pack-cmd .cmd-text { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pack-add { width: 100%; margin-top: 2px; border: 1px dashed var(--line-strong); background: transparent; color: var(--muted); border-radius: 7px; height: 28px; font-size: 11.5px; cursor: pointer; }
+.pack-empty { padding: 8px; color: var(--muted); font-size: 12px; text-align: center; }
 .searchbox { display: flex; gap: 6px; padding: 0 12px 10px; }
 .searchbox input {
   flex: 1; min-width: 0; height: 34px; border-radius: 8px; border: 1px solid var(--line);
