@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 云枢 SSH 服务端一键管理脚本（Debian / Ubuntu）
-# 用法：sudo bash scripts/install.sh [install|update|restart|status|uninstall|menu]
+# 用法：sudo bash install.sh [install|update|uninstall|restart|status|menu]
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/yunshu-ssh}"
@@ -90,10 +90,20 @@ sync_files() {
   chown -R yunshu:yunshu "$APP_DIR"
 }
 
+resolve_source() {
+  local src
+  src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  if [[ -f "$src/src/server.js" && "$src" != "$APP_DIR" ]]; then
+    echo "$src"
+  else
+    download_latest
+  fi
+}
+
 do_install() {
   ensure_base
   local src
-  src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  src="$(resolve_source)"
   msg "部署到 $APP_DIR"
   sync_files "$src"
   install_deps
@@ -124,12 +134,8 @@ do_update() {
   ensure_base
   [[ -d "$APP_DIR" ]] || die "还没有安装，请先执行安装"
   local src
-  src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  if [[ "$src" != "$APP_DIR" && -f "$src/src/server.js" ]]; then
-    msg "使用当前目录的代码更新"
-  else
-    src="$(download_latest)"
-  fi
+  src="$(resolve_source)"
+  msg "更新源：$src"
   msg "备份数据库"
   mkdir -p /var/backups
   if [[ -f "$APP_DIR/data/webssh.db" ]]; then
@@ -192,18 +198,18 @@ menu() {
 云枢 SSH 服务端管理
   1) 安装 / 重装
   2) 更新到最新版
-  3) 重启服务
-  4) 查看状态
-  5) 卸载
+  3) 卸载
+  4) 重启服务
+  5) 查看状态
   0) 退出
 TXT
     read -r -p "请选择: " choice
     case "$choice" in
       1) do_install ;;
       2) do_update ;;
-      3) do_restart ;;
-      4) show_status ;;
-      5) do_uninstall ;;
+      3) do_uninstall ;;
+      4) do_restart ;;
+      5) show_status ;;
       0) exit 0 ;;
       *) warn "无效选项" ;;
     esac
@@ -217,5 +223,5 @@ case "${1:-menu}" in
   status) show_status ;;
   uninstall) do_uninstall ;;
   menu) menu ;;
-  *) echo "用法：sudo bash scripts/install.sh [install|update|restart|status|uninstall|menu]"; exit 1 ;;
+  *) echo "用法：sudo bash install.sh [install|update|uninstall|restart|status|menu]"; exit 1 ;;
 esac

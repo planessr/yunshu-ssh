@@ -18,10 +18,26 @@
 ### 方式零：一键脚本（Debian / Ubuntu，root）
 
 ```bash
+# 方式 A：单独下载安装脚本（脚本会自动拉取服务端代码）
+curl -fsSL https://github.com/planessr/yunshu-ssh/releases/latest/download/install.sh -o install.sh
+sudo bash install.sh
+
+# 方式 B：已经下载了服务端压缩包，在包内执行
 sudo bash scripts/install.sh
 ```
 
-不带参数会进入中文菜单，可选：安装/重装、更新到最新版、重启、查看状态、卸载。也可以直接指定动作：
+运行后进入中文菜单：
+
+```
+1) 安装 / 重装
+2) 更新到最新版
+3) 卸载
+4) 重启服务
+5) 查看状态
+0) 退出
+```
+
+也可以直接指定动作：
 
 ```bash
 sudo bash scripts/install.sh install    # 安装
