@@ -5,6 +5,9 @@
 const native = window.yunshu || null;
 const $ = (s) => document.querySelector(s);
 const KEY = 'yunshu.client.v1';
+/** 打包时写死官方同步地址，用户看不到也可不改 */
+const BUILTIN_SYNC_URL = String((window.YUNSHU_CONFIG || {}).syncUrl || '').replace(/\/+$/, '');
+const SHOW_SERVER_FIELD = !BUILTIN_SYNC_URL || !!(window.YUNSHU_CONFIG || {}).showServerField;
 
 if (!native) {
   document.body.innerHTML = '<div style="height:100%;display:grid;place-items:center;color:#7d8b99;font:14px sans-serif;text-align:center;line-height:2">' +
@@ -90,9 +93,10 @@ function confirmBox(title, text, okText) {
 /* ------------------------------ 同步 ------------------------------ */
 const syncApi = {
   get cfg() { return state.settings.sync; },
-  usable() { return !!(this.cfg.url && this.cfg.token); },
+  baseUrl() { return BUILTIN_SYNC_URL || this.cfg.url; },
+  usable() { return !!(this.baseUrl() && this.cfg.token); },
   async request(path, method, body) {
-    const res = await native.syncRequest({ url: this.cfg.url, method, path, token: this.cfg.token, body });
+    const res = await native.syncRequest({ url: this.baseUrl(), method, path, token: this.cfg.token, body });
     if (res.status === 401) {
       this.cfg.token = ''; persist(true); this.badge();
       throw new Error('同步登录已失效，请在设置里重新登录');
@@ -103,14 +107,14 @@ const syncApi = {
     return res;
   },
   async register(url, username, password, inviteCode) {
-    const clean = url.replace(/\/+$/, '');
+    const clean = (url || BUILTIN_SYNC_URL).replace(/\/+$/, '');
     const res = await native.syncRequest({ url: clean, method: 'POST', path: '/api/register', body: { username, password, inviteCode, deviceId: state.deviceId, deviceName: native.platform } });
     if (res.status !== 200 || !res.data || !res.data.token) throw new Error((res.data && res.data.error) || '注册失败');
     this.cfg.url = clean; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
     persist(true); this.badge();
   },
   async login(url, username, password) {
-    const clean = url.replace(/\/+$/, '');
+    const clean = (url || BUILTIN_SYNC_URL).replace(/\/+$/, '');
     const res = await native.syncRequest({ url: clean, method: 'POST', path: '/api/token', body: { username, password, deviceId: state.deviceId, deviceName: native.platform } });
     if (res.status !== 200 || !res.data || !res.data.token) throw new Error((res.data && res.data.error) || '登录失败');
     this.cfg.url = clean; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
@@ -828,13 +832,15 @@ function settingsModal() {
 
 function openSyncModal(mode = 'login', preset = {}) {
   const reg = mode === 'register';
-  const url = preset.url != null ? preset.url : state.settings.sync.url;
+  const url = preset.url != null ? preset.url : (state.settings.sync.url || BUILTIN_SYNC_URL);
   const user = preset.user != null ? preset.user : state.settings.sync.username;
   openModal(`<h2>${reg ? '注册同步账号' : '登录同步账号'}</h2>
-    <div class="sub">填写你自己部署的云枢同步服务地址。${reg
+    <div class="sub">${reg
       ? '用管理员发的邀请码注册，免费版含 5 台主机、2 台设备。'
-      : '登录成功后，主机、密钥、命令历史、传输记录会在 Windows 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
-    <div class="field"><label>服务地址</label><input id="sUrl" placeholder="https://ssh.example.com" value="${esc(url)}" /></div>
+      : '登录后，主机、密钥、命令历史、传输记录会在 Windows 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
+    ${SHOW_SERVER_FIELD
+      ? `<div class="field"><label>服务地址</label><input id="sUrl" placeholder="https://ssh.example.com" value="${esc(url)}" /></div>`
+      : '<div class="sync-official">已连接官方同步服务，无需填写地址</div>'}
     <div class="field"><label>用户名</label><input id="sUser" value="${esc(user)}" /></div>
     <div class="field"><label>密码</label><input id="sPwd" type="password" placeholder="${reg ? '至少 8 位' : '不会保存在设备上'}" /></div>
     ${reg ? '<div class="field"><label>邀请码</label><input id="sCode" placeholder="8 位邀请码" maxlength="8" autocomplete="off" /></div>' : ''}
@@ -842,11 +848,12 @@ function openSyncModal(mode = 'login', preset = {}) {
     <div style="text-align:center;margin-top:10px"><button class="ghost" id="mSwitch">${reg ? '已有账号，去登录' : '有邀请码？注册新账号'}</button></div>`, (close) => {
     $('#mCancel').onclick = close;
     $('#mSwitch').onclick = () => {
-      openSyncModal(reg ? 'login' : 'register', { url: $('#sUrl').value.trim(), user: $('#sUser').value.trim() });
+      const curUrl = SHOW_SERVER_FIELD ? $('#sUrl').value.trim() : BUILTIN_SYNC_URL;
+      openSyncModal(reg ? 'login' : 'register', { url: curUrl, user: $('#sUser').value.trim() });
     };
     $('#mSubmit').onclick = async () => {
       const u = $('#sUser').value.trim(), p = $('#sPwd').value;
-      const urlNow = $('#sUrl').value.trim();
+      const urlNow = SHOW_SERVER_FIELD ? $('#sUrl').value.trim() : (BUILTIN_SYNC_URL || url);
       if (!urlNow || !u || !p) return toast('请填写完整', 'err');
       if (reg && !$('#sCode').value.trim()) return toast('请填写邀请码', 'err');
       const b = $('#mSubmit'); b.disabled = true; b.textContent = reg ? '注册中…' : '登录中…';
