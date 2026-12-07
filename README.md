@@ -119,3 +119,22 @@ Windows/Android 客户端
 ## 许可证
 
 MIT
+
+
+## 安卓签名（固定证书，支持覆盖安装）
+
+GitHub Actions 使用仓库 Secrets 里的发布密钥签名 release APK，所有构建产物证书一致，后续版本可直接覆盖安装，不需要卸载。
+
+需要的 Secrets：
+
+- `YUNSHU_KEYSTORE_BASE64`：`clients/android/keys/yunshu-release.jks` 的 Base64
+- `YUNSHU_KEYSTORE_PASSWORD`：keystore 密码
+- `YUNSHU_KEY_PASSWORD`：key 密码
+
+有仓库管理员权限的 `gh` 登录后执行：
+
+```bash
+bash scripts/set-android-secrets.sh
+```
+
+证书 SHA-256：`ea35f2edd6c3eb6733d0d58ec2c7df9cefff17997fae3a323d2452cd20019cb6`
