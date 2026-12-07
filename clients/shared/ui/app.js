@@ -102,6 +102,13 @@ const syncApi = {
     }
     return res;
   },
+  async register(url, username, password, inviteCode) {
+    const clean = url.replace(/\/+$/, '');
+    const res = await native.syncRequest({ url: clean, method: 'POST', path: '/api/register', body: { username, password, inviteCode, deviceId: state.deviceId, deviceName: native.platform } });
+    if (res.status !== 200 || !res.data || !res.data.token) throw new Error((res.data && res.data.error) || '注册失败');
+    this.cfg.url = clean; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
+    persist(true); this.badge();
+  },
   async login(url, username, password) {
     const clean = url.replace(/\/+$/, '');
     const res = await native.syncRequest({ url: clean, method: 'POST', path: '/api/token', body: { username, password, deviceId: state.deviceId, deviceName: native.platform } });
@@ -819,24 +826,37 @@ function settingsModal() {
   });
 }
 
-function openSyncModal() {
-  openModal(`<h2>登录同步账号</h2>
-    <div class="sub">填写你自己部署的云枢同步服务地址。登录成功后，主机、密钥、命令历史、传输记录会在 Windows 与安卓之间同步；SSH 连接本身仍是设备直连。</div>
-    <div class="field"><label>服务地址</label><input id="sUrl" placeholder="https://ssh.example.com" value="${esc(state.settings.sync.url)}" /></div>
-    <div class="field"><label>用户名</label><input id="sUser" value="${esc(state.settings.sync.username)}" /></div>
-    <div class="field"><label>密码</label><input id="sPwd" type="password" placeholder="不会保存在设备上" /></div>
-    <div class="modal-actions"><button class="ghost" id="mCancel">取消</button><button class="primary" id="mLogin">登录</button></div>`, (close) => {
+function openSyncModal(mode = 'login', preset = {}) {
+  const reg = mode === 'register';
+  const url = preset.url != null ? preset.url : state.settings.sync.url;
+  const user = preset.user != null ? preset.user : state.settings.sync.username;
+  openModal(`<h2>${reg ? '注册同步账号' : '登录同步账号'}</h2>
+    <div class="sub">填写你自己部署的云枢同步服务地址。${reg
+      ? '用管理员发的邀请码注册，免费版含 5 台主机、2 台设备。'
+      : '登录成功后，主机、密钥、命令历史、传输记录会在 Windows 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
+    <div class="field"><label>服务地址</label><input id="sUrl" placeholder="https://ssh.example.com" value="${esc(url)}" /></div>
+    <div class="field"><label>用户名</label><input id="sUser" value="${esc(user)}" /></div>
+    <div class="field"><label>密码</label><input id="sPwd" type="password" placeholder="${reg ? '至少 8 位' : '不会保存在设备上'}" /></div>
+    ${reg ? '<div class="field"><label>邀请码</label><input id="sCode" placeholder="8 位邀请码" maxlength="8" autocomplete="off" /></div>' : ''}
+    <div class="modal-actions"><button class="ghost" id="mCancel">取消</button><button class="primary" id="mSubmit">${reg ? '注册并登录' : '登录'}</button></div>
+    <div style="text-align:center;margin-top:10px"><button class="ghost" id="mSwitch">${reg ? '已有账号，去登录' : '有邀请码？注册新账号'}</button></div>`, (close) => {
     $('#mCancel').onclick = close;
-    $('#mLogin').onclick = async () => {
-      const url = $('#sUrl').value.trim(), u = $('#sUser').value.trim(), p = $('#sPwd').value;
-      if (!url || !u || !p) return toast('请填写完整', 'err');
-      const b = $('#mLogin'); b.disabled = true; b.textContent = '登录中…';
+    $('#mSwitch').onclick = () => {
+      openSyncModal(reg ? 'login' : 'register', { url: $('#sUrl').value.trim(), user: $('#sUser').value.trim() });
+    };
+    $('#mSubmit').onclick = async () => {
+      const u = $('#sUser').value.trim(), p = $('#sPwd').value;
+      const urlNow = $('#sUrl').value.trim();
+      if (!urlNow || !u || !p) return toast('请填写完整', 'err');
+      if (reg && !$('#sCode').value.trim()) return toast('请填写邀请码', 'err');
+      const b = $('#mSubmit'); b.disabled = true; b.textContent = reg ? '注册中…' : '登录中…';
       try {
-        await syncApi.login(url, u, p);
-        close(); toast('登录成功，开始同步', 'ok');
+        if (reg) await syncApi.register(urlNow, u, p, $('#sCode').value.trim().toUpperCase());
+        else await syncApi.login(urlNow, u, p);
+        close(); toast(reg ? '注册成功，开始同步' : '登录成功，开始同步', 'ok');
         await syncApi.pull(true); await syncApi.push(); syncApi.badge('ok');
         renderHosts();
-      } catch (e) { toast(e.message, 'err'); b.disabled = false; b.textContent = '登录'; }
+      } catch (e) { toast(e.message, 'err'); b.disabled = false; b.textContent = reg ? '注册并登录' : '登录'; }
     };
   });
 }

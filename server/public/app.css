@@ -45,6 +45,13 @@ a{color:var(--blue)}
 .auth-form input:focus{border-color:rgba(61,220,151,.5);box-shadow:0 0 0 3px rgba(61,220,151,.1)}
 .auth-hint{font-size:12.5px;color:var(--muted);line-height:1.7;margin:0}
 .form-err{color:var(--danger);font-size:12.5px;min-height:16px}
+.auth-switch{text-align:center;margin-top:2px}
+.auth-switch .link-btn,#registerForm .link-btn{font-size:12.5px;color:var(--muted)}
+.invite-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.invite-form label{display:flex;flex-direction:column;gap:5px;font-size:11.5px;color:var(--muted)}
+.invite-form input{background:#080d13;border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px}
+.invite-form .btn{grid-column:1/-1}
+@media(max-width:520px){.invite-form{grid-template-columns:1fr}}
 .auth-foot{font-size:11.5px;color:var(--muted-2);text-align:center;max-width:420px;line-height:1.7}
 
 .btn{border:1px solid transparent;border-radius:9px;padding:9px 15px;font-size:13.5px;background:var(--panel-2);

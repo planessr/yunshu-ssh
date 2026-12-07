@@ -9,6 +9,22 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT UNIQUE NOT NULL,
   pwd_hash TEXT NOT NULL,
   is_admin INTEGER NOT NULL DEFAULT 0,
+  plan TEXT NOT NULL DEFAULT 'free',
+  max_hosts INTEGER NOT NULL DEFAULT 5,
+  max_devices INTEGER NOT NULL DEFAULT 2,
+  disabled INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invite_codes (
+  code TEXT PRIMARY KEY,
+  note TEXT DEFAULT '',
+  max_uses INTEGER NOT NULL DEFAULT 1,
+  used INTEGER NOT NULL DEFAULT 0,
+  revoked INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  created_by INTEGER,
   created_at TEXT NOT NULL
 );
 
@@ -101,6 +117,7 @@ function open(dataDir) {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  migrate(db);
   return {
     raw: db,
     get: (sql, ...p) => db.prepare(sql).get(...p),
@@ -108,6 +125,20 @@ function open(dataDir) {
     run: (sql, ...p) => db.prepare(sql).run(...p),
     exec: (sql) => db.exec(sql),
   };
+}
+
+function migrate(db) {
+  const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  const add = [
+    ['plan', "TEXT NOT NULL DEFAULT 'free'"],
+    ['max_hosts', 'INTEGER NOT NULL DEFAULT 5'],
+    ['max_devices', 'INTEGER NOT NULL DEFAULT 2'],
+    ['disabled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['expires_at', 'TEXT']
+  ];
+  for (const [name, def] of add) {
+    if (!cols.includes(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${def}`);
+  }
 }
 
 module.exports = { open };

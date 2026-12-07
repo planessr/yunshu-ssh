@@ -15,6 +15,10 @@ const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 /** 单文件上传上限（字节），默认 4GB */
 const MAX_UPLOAD = Number(process.env.MAX_UPLOAD || 4 * 1024 * 1024 * 1024);
+/** 套餐默认额度 */
+const PLANS = { free: { hosts: 5, devices: 2 }, pro: { hosts: 50, devices: 5 } };
+/** 是否开放邀请码注册，ALLOW_REGISTER=0 可整体关闭 */
+const ALLOW_REGISTER = process.env.ALLOW_REGISTER !== '0';
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = open(DATA_DIR);
@@ -22,6 +26,14 @@ const key = loadMasterKey(DATA_DIR);
 const ssh = new SSHManager(db, key);
 
 const now = () => new Date().toISOString();
+
+/** 邀请码：去掉易混淆的 0/O/1/I */
+function inviteCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 8; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return out;
+}
 
 /* ------------------------------------------------------------------ */
 /* 会话与鉴权                                                          */
@@ -39,6 +51,12 @@ function parseCookies(req) {
   return out;
 }
 
+function accountBlocked(u) {
+  if (u.disabled) return '账号已被停用，请联系管理员';
+  if (u.expires_at && Date.parse(u.expires_at) < Date.now()) return '账号已到期，请续费或联系管理员';
+  return null;
+}
+
 function currentUser(req) {
   let tok = parseCookies(req).wt;
   const auth = req.headers.authorization || '';
@@ -47,11 +65,15 @@ function currentUser(req) {
   const s = db.get('SELECT * FROM auth_sessions WHERE token = ?', tok);
   if (!s) return null;
   const u = db.get('SELECT * FROM users WHERE id = ?', s.user_id);
-  if (!u) return null;
+  if (!u || accountBlocked(u)) return null;
   if (Date.now() - Date.parse(s.last_seen) > 5 * 60 * 1000) {
     db.run('UPDATE auth_sessions SET last_seen = ? WHERE token = ?', now(), tok);
   }
-  return { id: u.id, username: u.username, isAdmin: !!u.is_admin, token: tok, session: s };
+  return {
+    id: u.id, username: u.username, isAdmin: !!u.is_admin, token: tok, session: s,
+    plan: u.plan || 'free', maxHosts: u.max_hosts || 5, maxDevices: u.max_devices || 2,
+    disabled: !!u.disabled, expiresAt: u.expires_at || null
+  };
 }
 
 function requireAuth(req, res, next) {
@@ -155,13 +177,47 @@ app.post('/api/setup', (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !/^[\w.@-]{2,32}$/.test(username)) return res.status(400).json({ error: '用户名需 2-32 位，仅字母数字 _ . @ -' });
   if (!password || password.length < 8) return res.status(400).json({ error: '密码至少 8 位' });
-  db.run('INSERT INTO users (username, pwd_hash, is_admin, created_at) VALUES (?,?,1,?)', username, hashPassword(password), now());
+  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, created_at) VALUES (?,?,1,?,?,?,?)',
+    username, hashPassword(password), 'pro', PLANS.pro.hosts, PLANS.pro.devices, now());
   const uid = Number(db.get('SELECT id FROM users WHERE username = ?', username).id);
   const tok = randToken();
   db.run('INSERT INTO auth_sessions (token,user_id,ip,ua,created_at,last_seen) VALUES (?,?,?,?,?,?)',
     tok, uid, req.ip, req.headers['user-agent'] || '', now(), now());
   setSessionCookie(res, tok, req);
   res.json({ ok: true });
+});
+
+app.get('/api/public/config', (req, res) => {
+  const needSetup = db.get('SELECT COUNT(*) AS c FROM users').c === 0;
+  res.json({ needSetup, allowRegister: ALLOW_REGISTER, plans: PLANS });
+});
+
+/* 邀请码注册，注册成功直接返回客户端令牌 */
+app.post('/api/register', (req, res) => {
+  if (!ALLOW_REGISTER) return res.status(403).json({ error: '当前未开放注册，请联系管理员获取账号' });
+  if (hitLimit(req.ip)) return res.status(429).json({ error: '尝试过于频繁，请 10 分钟后再试' });
+  const { username, password, inviteCode } = req.body || {};
+  if (!username || !/^[\w.@-]{2,32}$/.test(username)) return res.status(400).json({ error: '用户名需 2-32 位，仅字母数字 _ . @ -' });
+  if (!password || password.length < 8) return res.status(400).json({ error: '密码至少 8 位' });
+  const code = String(inviteCode || '').trim().toUpperCase();
+  if (!code) return res.status(400).json({ error: '请填写邀请码' });
+  const inv = db.get('SELECT * FROM invite_codes WHERE code = ?', code);
+  if (!inv || inv.revoked) return res.status(400).json({ error: '邀请码无效' });
+  if (inv.expires_at && Date.parse(inv.expires_at) < Date.now()) return res.status(400).json({ error: '邀请码已过期' });
+  if (inv.used >= inv.max_uses) return res.status(400).json({ error: '邀请码已用完' });
+  if (db.get('SELECT id FROM users WHERE username = ?', username)) return res.status(409).json({ error: '用户名已存在' });
+
+  const plan = PLANS.free;
+  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, created_at) VALUES (?,?,0,?,?,?,?)',
+    username, hashPassword(password), 'free', plan.hosts, plan.devices, now());
+  db.run('UPDATE invite_codes SET used = used + 1 WHERE code = ?', code);
+  const u = db.get('SELECT * FROM users WHERE username = ?', username);
+  const tok = randToken();
+  db.run('INSERT INTO auth_sessions (token,user_id,device_id,ip,ua,created_at,last_seen) VALUES (?,?,?,?,?,?,?)',
+    tok, u.id, String(req.body.deviceId || '').slice(0, 64), req.ip,
+    `client:${String(req.body.deviceName || 'web').slice(0, 64)}`, now(), now());
+  setSessionCookie(res, tok, req);
+  res.json({ ok: true, token: tok, user: { id: u.id, username: u.username, plan: 'free' } });
 });
 
 /* 客户端用长期令牌登录，避免把密码存在设备上 */
@@ -172,9 +228,23 @@ app.post('/api/token', (req, res) => {
   if (!u || !verifyPassword(String(password || ''), u.pwd_hash)) {
     return res.status(401).json({ error: '用户名或密码错误' });
   }
+  const blocked = accountBlocked(u);
+  if (blocked) return res.status(403).json({ error: blocked });
+
+  const did = String(deviceId || '').slice(0, 64);
+  if (did && !u.is_admin) {
+    const known = db.all(
+      "SELECT DISTINCT device_id FROM auth_sessions WHERE user_id = ? AND ua LIKE 'client:%' AND device_id <> ''",
+      u.id);
+    const limit = u.max_devices || 2;
+    if (!known.some((d) => d.device_id === did) && known.length >= limit) {
+      return res.status(403).json({ error: `设备数已达上限（${limit} 台），请先在网页后台移除旧设备或升级套餐` });
+    }
+  }
+
   const tok = randToken();
   db.run('INSERT INTO auth_sessions (token,user_id,device_id,ip,ua,created_at,last_seen) VALUES (?,?,?,?,?,?,?)',
-    tok, u.id, String(deviceId || '').slice(0, 64), req.ip,
+    tok, u.id, did, req.ip,
     `client:${String(deviceName || '').slice(0, 64)}`, now(), now());
   res.json({ ok: true, token: tok, user: { id: u.id, username: u.username } });
 });
@@ -186,6 +256,8 @@ app.post('/api/login', (req, res) => {
   if (!u || !verifyPassword(String(password || ''), u.pwd_hash)) {
     return res.status(401).json({ error: '用户名或密码错误' });
   }
+  const blocked = accountBlocked(u);
+  if (blocked) return res.status(403).json({ error: blocked });
   const tok = randToken();
   const deviceId = String(req.body.deviceId || '').slice(0, 64);
   db.run('INSERT INTO auth_sessions (token,user_id,device_id,ip,ua,created_at,last_seen) VALUES (?,?,?,?,?,?,?)',
@@ -202,7 +274,12 @@ app.post('/api/logout', requireAuth, (req, res) => {
 
 app.get('/api/me', requireAuth, (req, res) => {
   res.json({
-    user: { id: req.user.id, username: req.user.username, isAdmin: req.user.isAdmin },
+    user: {
+      id: req.user.id, username: req.user.username, isAdmin: req.user.isAdmin,
+      plan: req.user.plan, maxHosts: req.user.maxHosts, maxDevices: req.user.maxDevices,
+      expiresAt: req.user.expiresAt
+    },
+    usage: userUsage(req.user.id),
     prefs: readPrefs(req.user.id),
   });
 });
@@ -217,9 +294,16 @@ app.post('/api/password', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
+function userUsage(uid) {
+  const hosts = db.get('SELECT COUNT(*) AS c FROM hosts WHERE user_id = ?', uid).c;
+  const devices = db.get('SELECT COUNT(DISTINCT device_id) AS c FROM auth_sessions WHERE user_id = ? AND ua LIKE \'client:%\' AND device_id <> \'\'', uid).c;
+  return { hosts, devices };
+}
+
 app.get('/api/users', requireAuth, (req, res) => {
   if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可查看' });
-  res.json(db.all('SELECT id, username, is_admin, created_at FROM users ORDER BY id'));
+  res.json(db.all(`SELECT id, username, is_admin, plan, max_hosts, max_devices, disabled, expires_at, created_at
+                   FROM users ORDER BY id`).map((u) => ({ ...u, usage: userUsage(u.id) })));
 });
 
 app.post('/api/users', requireAuth, (req, res) => {
@@ -228,7 +312,70 @@ app.post('/api/users', requireAuth, (req, res) => {
   if (!username || !/^[\w.@-]{2,32}$/.test(username)) return res.status(400).json({ error: '用户名不合法' });
   if (!password || password.length < 8) return res.status(400).json({ error: '密码至少 8 位' });
   if (db.get('SELECT id FROM users WHERE username = ?', username)) return res.status(409).json({ error: '用户名已存在' });
-  db.run('INSERT INTO users (username, pwd_hash, is_admin, created_at) VALUES (?,?,0,?)', username, hashPassword(password), now());
+  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, created_at) VALUES (?,?,0,?,?,?,?)',
+    username, hashPassword(password), 'free', PLANS.free.hosts, PLANS.free.devices, now());
+  res.json({ ok: true });
+});
+
+app.patch('/api/users/:id', requireAuth, (req, res) => {
+  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可操作' });
+  const id = Number(req.params.id);
+  const u = db.get('SELECT * FROM users WHERE id = ?', id);
+  if (!u) return res.status(404).json({ error: '用户不存在' });
+  const b = req.body || {};
+  let plan = u.plan;
+  let maxHosts = u.max_hosts;
+  let maxDevices = u.max_devices;
+  if (b.plan && PLANS[b.plan]) {
+    plan = b.plan; maxHosts = PLANS[b.plan].hosts; maxDevices = PLANS[b.plan].devices;
+  }
+  if (b.plan === 'custom') plan = 'custom';
+  if (b.maxHosts != null) maxHosts = Math.max(1, Math.min(500, Number(b.maxHosts) || 1));
+  if (b.maxDevices != null) maxDevices = Math.max(1, Math.min(20, Number(b.maxDevices) || 1));
+  const disabled = b.disabled == null ? u.disabled : (b.disabled ? 1 : 0);
+  const expiresAt = b.expiresAt === undefined ? u.expires_at : (b.expiresAt || null);
+  db.run('UPDATE users SET plan=?, max_hosts=?, max_devices=?, disabled=?, expires_at=? WHERE id=?',
+    plan, maxHosts, maxDevices, disabled, expiresAt, id);
+  if (disabled) db.run('DELETE FROM auth_sessions WHERE user_id = ?', id);
+  res.json({ ok: true });
+});
+
+app.post('/api/users/:id/password', requireAuth, (req, res) => {
+  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可操作' });
+  const password = String((req.body || {}).password || '');
+  if (password.length < 8) return res.status(400).json({ error: '密码至少 8 位' });
+  db.run('UPDATE users SET pwd_hash = ? WHERE id = ?', hashPassword(password), Number(req.params.id));
+  db.run('DELETE FROM auth_sessions WHERE user_id = ?', Number(req.params.id));
+  res.json({ ok: true });
+});
+
+/* ---------------------------- 邀请码 ---------------------------- */
+app.get('/api/invites', requireAuth, (req, res) => {
+  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可查看' });
+  res.json(db.all('SELECT * FROM invite_codes ORDER BY created_at DESC, code DESC'));
+});
+
+app.post('/api/invites', requireAuth, (req, res) => {
+  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可生成' });
+  const count = Math.max(1, Math.min(50, Number((req.body || {}).count) || 1));
+  const maxUses = Math.max(1, Math.min(100, Number((req.body || {}).maxUses) || 1));
+  const days = Math.max(1, Math.min(3650, Number((req.body || {}).days) || 30));
+  const note = String((req.body || {}).note || '').slice(0, 80);
+  const expiresAt = new Date(Date.now() + days * 864e5).toISOString();
+  const created = [];
+  for (let i = 0; i < count; i++) {
+    let code;
+    do { code = inviteCode(); } while (db.get('SELECT code FROM invite_codes WHERE code = ?', code));
+    db.run('INSERT INTO invite_codes (code, note, max_uses, used, expires_at, created_by, created_at) VALUES (?,?,?,0,?,?,?)',
+      code, note, maxUses, expiresAt, req.user.id, now());
+    created.push(code);
+  }
+  res.json({ ok: true, codes: created, expiresAt });
+});
+
+app.delete('/api/invites/:code', requireAuth, (req, res) => {
+  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可操作' });
+  db.run('UPDATE invite_codes SET revoked = 1 WHERE code = ?', String(req.params.code).toUpperCase());
   res.json({ ok: true });
 });
 
@@ -259,6 +406,10 @@ app.post('/api/hosts', requireAuth, (req, res) => {
   const b = req.body || {};
   const err = validateHost(b);
   if (err) return res.status(400).json({ error: err });
+  const usedHosts = db.get('SELECT COUNT(*) AS c FROM hosts WHERE user_id = ?', req.user.id).c;
+  if (!req.user.isAdmin && usedHosts >= (req.user.maxHosts || 5)) {
+    return res.status(403).json({ error: `主机数量已达上限（${req.user.maxHosts || 5} 台），升级套餐或删除旧主机` });
+  }
   const authType = ['password', 'key', 'agent'].includes(b.authType) ? b.authType : 'password';
   const secret = authType === 'password' ? (b.password || '') : (b.privateKey || '');
   const row = db.run(
@@ -281,6 +432,10 @@ app.put('/api/hosts/:id', requireAuth, (req, res) => {
   const b = req.body || {};
   const err = validateHost(b);
   if (err) return res.status(400).json({ error: err });
+  const usedHosts = db.get('SELECT COUNT(*) AS c FROM hosts WHERE user_id = ?', req.user.id).c;
+  if (!req.user.isAdmin && usedHosts >= (req.user.maxHosts || 5)) {
+    return res.status(403).json({ error: `主机数量已达上限（${req.user.maxHosts || 5} 台），升级套餐或删除旧主机` });
+  }
   const authType = ['password', 'key', 'agent'].includes(b.authType) ? b.authType : cur.auth_type;
   let secretEnc = cur.secret_enc;
   if (authType === 'password' && b.password !== undefined) secretEnc = encrypt(b.password || '', key);

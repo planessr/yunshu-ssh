@@ -35,6 +35,18 @@
       <button class="btn primary block" type="submit">登录</button>
       <div id="loginErr" class="form-err"></div>
     </form>
+    <div id="authSwitch" class="auth-switch hidden">
+      <button type="button" class="link-btn" id="showRegister">有邀请码？注册新账号</button>
+    </div>
+    <form id="registerForm" class="auth-form hidden">
+      <p class="auth-hint">填写管理员给的邀请码即可开通账号。免费版含 5 台主机、2 台设备。</p>
+      <label>邀请码<input id="regCode" placeholder="8 位邀请码" maxlength="8" autocomplete="off" required></label>
+      <label>用户名<input id="regUser" autocomplete="username" placeholder="2-32 位字母数字" required></label>
+      <label>密码<input id="regPass" type="password" autocomplete="new-password" placeholder="至少 8 位" required></label>
+      <button class="btn primary block" type="submit">注册并登录</button>
+      <div id="regErr" class="form-err"></div>
+      <button type="button" class="link-btn" id="backLogin">返回登录</button>
+    </form>
     <form id="setupForm" class="auth-form hidden">
       <p class="auth-hint">首次使用，先创建一个管理员账号。所有主机凭据都会加密保存在这台服务器上，任何设备登录后即可看到同一份数据。</p>
       <label>用户名<input id="setupUser" autocomplete="username" placeholder="2-32 位字母数字" required></label>
@@ -73,6 +85,7 @@
         <button class="foot-btn" data-drawer="transfers"><span>⇅</span>传输</button>
         <button class="foot-btn" data-drawer="devices"><span>▣</span>设备<i id="deviceDot" class="dot"></i></button>
         <button class="foot-btn" data-drawer="settings"><span>⚙</span>设置</button>
+        <button class="foot-btn hidden" data-drawer="members" id="membersBtn"><span>◈</span>成员</button>
       </div>
       <div class="user-line"><span id="userName">—</span><button class="link-btn" id="logoutBtn">退出</button></div>
     </div>

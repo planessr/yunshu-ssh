@@ -101,6 +101,7 @@ function showAuth() {
 
 async function boot() {
   try {
+    const cfg = await api('/api/public/config').catch(() => ({ allowRegister: false }));
     const st = await api('/api/setup/status');
     if (st.needSetup) {
       $('#loginForm').classList.add('hidden');
@@ -113,6 +114,7 @@ async function boot() {
       else {
         $('#setupForm').classList.add('hidden');
         $('#loginForm').classList.remove('hidden');
+        if (cfg.allowRegister) $('#authSwitch').classList.remove('hidden');
         showAuth();
       }
     }
@@ -153,6 +155,38 @@ $('#loginForm').addEventListener('submit', async (e) => {
   } catch (e2) { err.textContent = e2.message; }
 });
 
+$('#showRegister').addEventListener('click', () => {
+  $('#loginForm').classList.add('hidden');
+  $('#authSwitch').classList.add('hidden');
+  $('#registerForm').classList.remove('hidden');
+  setTimeout(() => $('#regCode').focus(), 50);
+});
+$('#backLogin').addEventListener('click', () => {
+  $('#registerForm').classList.add('hidden');
+  $('#loginForm').classList.remove('hidden');
+  $('#authSwitch').classList.remove('hidden');
+});
+$('#registerForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#regErr');
+  err.textContent = '';
+  try {
+    await api('/api/register', {
+      method: 'POST',
+      body: {
+        inviteCode: $('#regCode').value.trim().toUpperCase(),
+        username: $('#regUser').value.trim(),
+        password: $('#regPass').value,
+        deviceId: state.deviceId,
+        deviceName: state.deviceName,
+      },
+    });
+    const me = await api('/api/me');
+    enterApp(me);
+    toast('注册成功，已自动登录', 'ok');
+  } catch (e2) { err.textContent = e2.message; }
+});
+
 $('#logoutBtn').addEventListener('click', async () => {
   try { await api('/api/logout', { method: 'POST' }); } catch {}
   location.reload();
@@ -164,8 +198,10 @@ $('#logoutBtn').addEventListener('click', async () => {
 
 async function enterApp(me) {
   state.user = me.user;
+  state.usage = me.usage || { hosts: 0, devices: 0 };
   state.prefs = Object.assign({}, me.prefs || {});
   $('#userName').textContent = me.user.username;
+  if (me.user.isAdmin) $('#membersBtn').classList.remove('hidden');
   $('#authView').classList.add('hidden');
   $('#appRoot').classList.remove('hidden');
   $('#boot').classList.add('hide');
@@ -983,12 +1019,13 @@ function openDrawer(kind) {
   $('#drawer').dataset.kind = kind;
   $('#drawer').classList.remove('hidden');
   $('#drawerMask').classList.remove('hidden');
-  const titles = { history: '命令历史', transfers: '文件传输', devices: '登录设备', settings: '设置' };
+  const titles = { history: '命令历史', transfers: '文件传输', devices: '登录设备', settings: '设置', members: '成员与邀请码' };
   $('#drawerTitle').textContent = titles[kind] || '';
   if (kind === 'history') loadHistory();
   if (kind === 'transfers') renderTransfers();
   if (kind === 'devices') renderDevices();
   if (kind === 'settings') renderSettings();
+  if (kind === 'members') renderMembers();
 }
 function closeDrawer() {
   $('#drawer').classList.add('hidden');
@@ -1110,6 +1147,106 @@ function renderDevices() {
   };
 }
 
+const PLAN_NAMES = { free: '免费版', pro: 'Pro', custom: '自定义' };
+
+async function renderMembers() {
+  const body = $('#drawerBody');
+  body.innerHTML = '<div class="panel-hint">加载中…</div>';
+  let users = [], invites = [];
+  try {
+    [users, invites] = await Promise.all([api('/api/users'), api('/api/invites')]);
+  } catch (e) {
+    body.innerHTML = `<div class="form-err">${esc(e.message)}</div>`;
+    return;
+  }
+  body.innerHTML = `
+    <section class="settings-sec">
+      <h4>成员（${users.length}）</h4>
+      <div>${users.map((u) => {
+        const plan = PLAN_NAMES[u.plan] || u.plan;
+        return `<div class="card" style="margin-bottom:8px">
+          <div class="card-row">
+            <div style="min-width:0">
+              <div class="card-title">${esc(u.username)}
+                ${u.is_admin ? '<span class="pill blue">管理员</span>' : ''}
+                ${u.disabled ? '<span class="pill red">已停用</span>' : ''}
+                <span class="pill">${esc(plan)}</span>
+              </div>
+              <div class="card-sub">主机 ${u.usage.hosts}/${u.max_hosts} · 设备 ${u.usage.devices}/${u.max_devices} · 注册于 ${fmtTime(u.created_at)}</div>
+            </div>
+            <div style="flex:none;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+              ${u.is_admin ? '' : `<button class="pill" data-plan="${u.plan === 'pro' ? 'free' : 'pro'}" data-uid="${u.id}">${u.plan === 'pro' ? '降为免费' : '升级 Pro'}</button>
+              <button class="pill ${u.disabled ? '' : 'red'}" data-disable="${u.disabled ? 0 : 1}" data-uid="${u.id}">${u.disabled ? '恢复' : '停用'}</button>`}
+            </div>
+          </div>
+          ${u.expires_at ? `<div class="card-sub" style="margin-top:6px">有效期至 ${new Date(u.expires_at).toLocaleDateString('zh-CN')}</div>` : ''}
+        </div>`;
+      }).join('')}</div>
+    </section>
+    <section class="settings-sec">
+      <h4>生成邀请码</h4>
+      <div class="invite-form">
+        <label>数量<input id="invCount" type="number" min="1" max="50" value="1"></label>
+        <label>每个可用次数<input id="invUses" type="number" min="1" max="100" value="1"></label>
+        <label>有效期（天）<input id="invDays" type="number" min="1" max="3650" value="30"></label>
+        <label>备注<input id="invNote" placeholder="例如：首批内测"></label>
+        <button class="btn primary" id="invCreate">生成</button>
+      </div>
+      <div>${invites.length ? invites.map((v) => `<div class="card" style="margin-bottom:8px">
+        <div class="card-row">
+          <div style="min-width:0">
+            <div class="card-title" style="font-family:var(--mono);letter-spacing:1px">${esc(v.code)}</div>
+            <div class="card-sub">${esc(v.note || '无备注')} · 已用 ${v.used}/${v.max_uses} · ${v.revoked ? '已作废' : '有效期至 ' + new Date(v.expires_at).toLocaleDateString('zh-CN')}</div>
+          </div>
+          <div style="flex:none;display:flex;gap:6px">
+            <button class="pill" data-copycode="${esc(v.code)}">复制</button>
+            ${v.revoked ? '' : `<button class="pill red" data-revoke="${esc(v.code)}">作废</button>`}
+          </div>
+        </div>
+      </div>`).join('') : '<div class="panel-hint">还没有邀请码，先生成一个发给朋友。</div>'}</div>
+    </section>`;
+
+  $('#invCreate').onclick = async () => {
+    try {
+      const r = await api('/api/invites', {
+        method: 'POST',
+        body: {
+          count: Number($('#invCount').value) || 1,
+          maxUses: Number($('#invUses').value) || 1,
+          days: Number($('#invDays').value) || 30,
+          note: $('#invNote').value.trim(),
+        },
+      });
+      await navigator.clipboard.writeText(r.codes.join('\n')).catch(() => {});
+      toast(`已生成 ${r.codes.length} 个邀请码（已复制）`, 'ok');
+      renderMembers();
+    } catch (e) { toast('生成失败：' + e.message, 'err'); }
+  };
+
+  $('#drawerBody').onclick = async (e) => {
+    const copy = e.target.closest('[data-copycode]');
+    if (copy) { navigator.clipboard.writeText(copy.dataset.copycode).then(() => toast('已复制', 'ok')); return; }
+    const planBtn = e.target.closest('[data-plan]');
+    if (planBtn) {
+      await api(`/api/users/${planBtn.dataset.uid}`, { method: 'PATCH', body: { plan: planBtn.dataset.plan } });
+      toast('套餐已更新', 'ok'); renderMembers(); return;
+    }
+    const disBtn = e.target.closest('[data-disable]');
+    if (disBtn) {
+      const off = disBtn.dataset.disable === '1';
+      if (!(await confirmBox(off ? '停用账号' : '恢复账号', off ? '该用户会立即掉线且无法登录，数据保留。继续？' : '恢复后可以重新登录。继续？'))) return;
+      await api(`/api/users/${disBtn.dataset.uid}`, { method: 'PATCH', body: { disabled: off } });
+      toast(off ? '已停用' : '已恢复', 'ok'); renderMembers(); return;
+    }
+    const rev = e.target.closest('[data-revoke]');
+    if (rev) {
+      if (!(await confirmBox('作废邀请码', '作废后该码不能再用于注册。继续？'))) return;
+      await api(`/api/invites/${encodeURIComponent(rev.dataset.revoke)}`, { method: 'DELETE' });
+      toast('已作废', 'ok'); renderMembers();
+    }
+  };
+}
+
 function renderSettings() {
   const p = state.prefs;
   const body = $('#drawerBody');
@@ -1132,6 +1269,10 @@ function renderSettings() {
         <input type="file" id="impFile" accept="application/json" hidden>
       </div>
       <div class="code-box" style="margin-top:10px">同步状态：${state.ws && state.ws.readyState === 1 ? '已连接 · 实时同步中' : '离线 · 正在重连'}</div>
+    </section>
+    <section class="settings-sec">
+      <h4>当前套餐</h4>
+      <div class="panel-hint" style="padding:0">${esc(PLAN_NAMES[state.user.plan] || state.user.plan)} · 主机 ${state.usage.hosts}/${state.user.maxHosts} · 设备 ${state.usage.devices}/${state.user.maxDevices}${state.user.expiresAt ? ' · 有效期至 ' + new Date(state.user.expiresAt).toLocaleDateString('zh-CN') : ''}</div>
     </section>
     <section class="settings-sec">
       <h4>账号安全</h4>
