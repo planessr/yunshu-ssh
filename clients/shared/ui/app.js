@@ -3,6 +3,7 @@
 'use strict';
 
 const native = window.yunshu || null;
+const desktopNavMode = !!(native && native.platform === 'desktop');
 const $ = (s) => document.querySelector(s);
 const KEY = 'yunshu.client.v1';
 /** 打包时写死官方同步地址，用户看不到也可不改 */
@@ -14,6 +15,7 @@ if (!native) {
     '这是云枢 SSH 客户端界面。<br>请使用 Windows 客户端或安卓 App 打开。</div>';
   return;
 }
+if (desktopNavMode) document.body.classList.add('desktop-nav');
 
 /* ------------------------------ 状态 ------------------------------ */
 /** 快捷键栏默认显示：常用编辑键 + 方向键 + 常用组合键 + 文件操作 */
@@ -29,7 +31,7 @@ const DEFAULTS = () => ({
   deviceId: 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
   settings: {
     fontSize: 10, theme: 'classic', textColor: '', cursorStyle: 'block', scrollback: 1000,
-    heartbeat: 30, backgroundRefresh: true, keybarKeys: [...DEFAULT_KEYBAR_KEYS],
+    heartbeat: 30, backgroundRefresh: true, autoUpdate: true, keybarKeys: [...DEFAULT_KEYBAR_KEYS],
     sync: { url: '', token: '', username: '', lastSyncAt: '', serverUpdatedAt: '' }
   }
 });
@@ -315,6 +317,92 @@ const syncApi = {
     renderAccount();
   }
 };
+
+/* ------------------------------ 客户端更新 ------------------------------ */
+const UPDATE_CHECK_KEY = 'yunshu.update.checkedAt';
+const updateState = { status: 'idle', info: null, progress: 0, error: '' };
+const hasUpdater = () => !!(native && native.updateCheck && native.updateInstall);
+const fmtBytesShort = (n) => {
+  const v = Number(n || 0);
+  if (!v) return '';
+  if (v < 1024 * 1024) return Math.round(v / 1024) + ' KB';
+  return (v / 1024 / 1024).toFixed(1) + ' MB';
+};
+function updateSummary() {
+  const st = updateState.status;
+  if (!hasUpdater()) return '当前平台不支持自动更新';
+  if (st === 'checking') return '正在检查新版本…';
+  if (st === 'download') return '正在下载安装包 ' + updateState.progress + '%';
+  if (st === 'installing') return '安装器已打开，请按系统提示完成安装';
+  if (st === 'available') {
+    const i = updateState.info || {};
+    return '发现新版本' + (i.version ? ' v' + i.version : '') + (i.build ? ' · build ' + i.build : '') + (i.size ? ' · ' + fmtBytesShort(i.size) : '') + '，点击更新';
+  }
+  if (st === 'latest') return '已是最新版本';
+  if (st === 'error') return '检查失败：' + (updateState.error || '请检查网络');
+  return state.settings.autoUpdate === false ? '自动检查已关闭，可手动检查' : '启动时自动检查，也可以手动检查';
+}
+function updateExtra() {
+  if (updateState.status === 'checking' || updateState.status === 'download') return '<span class="sync-spin"></span>';
+  if (updateState.status === 'available') return '<span class="set-chev">↓</span>';
+  return '<span class="set-chev">›</span>';
+}
+function refreshUpdateUI() {
+  renderAccount();
+  if (mobilePage === 'settings') {
+    const body = $('#settingsBody'); const top = body ? body.scrollTop : 0;
+    renderSettingsPage();
+    if (body) body.scrollTop = top;
+  }
+}
+async function checkAppUpdate(silent) {
+  if (!hasUpdater() || updateState.status === 'checking' || updateState.status === 'download') return;
+  updateState.status = 'checking';
+  updateState.error = '';
+  refreshUpdateUI();
+  try {
+    const info = await native.updateCheck();
+    updateState.info = info || {};
+    updateState.status = info && info.available ? 'available' : 'latest';
+    localStorage.setItem(UPDATE_CHECK_KEY, String(Date.now()));
+    if (info && info.available && !silent) toast('发现新版本 ' + (info.version || '') + '，可在设置中更新', 'ok');
+  } catch (e) {
+    updateState.status = 'error';
+    updateState.error = e.message || '检查失败';
+    if (!silent) toast('检查更新失败：' + updateState.error, 'err');
+  }
+  refreshUpdateUI();
+}
+async function installAppUpdate() {
+  if (!hasUpdater()) return toast('当前平台不支持自动更新', 'err');
+  if (!updateState.info || !updateState.info.available) return checkAppUpdate(false);
+  updateState.status = 'download';
+  updateState.progress = 0;
+  refreshUpdateUI();
+  try {
+    await native.updateInstall();
+    updateState.status = 'installing';
+    refreshUpdateUI();
+  } catch (e) {
+    const msg = e.message || '安装失败';
+    if (msg.indexOf('允许') >= 0 && msg.indexOf('安装') >= 0) {
+      updateState.status = 'available';
+      updateState.error = msg;
+      toast(msg, 'err');
+    } else {
+      updateState.status = 'error';
+      updateState.error = msg;
+      toast('更新失败：' + msg, 'err');
+    }
+    refreshUpdateUI();
+  }
+}
+function maybeAutoCheckUpdate() {
+  if (!hasUpdater() || state.settings.autoUpdate === false) return;
+  const last = Number(localStorage.getItem(UPDATE_CHECK_KEY) || 0);
+  if (Date.now() - last < 12 * 3600 * 1000) return;
+  setTimeout(() => checkAppUpdate(true), 1800);
+}
 
 function snapshot() {
   return {
@@ -954,6 +1042,13 @@ function renderSettingsPage() {
       <div class="set-group">
         ${settingsRow('storage', 'purple', '▤', '本地存储', '管理本地存储数据（' + fmtBytes(localBytes()) + '）')}
       </div>
+    </section>
+    <section class="settings-section">
+      <div class="set-title">关于与更新</div>
+      <div class="set-group">
+        ${settingsRow('autoUpdate', 'green', '↻', '自动检查更新', state.settings.autoUpdate === false ? '已关闭，只能手动检查' : '已开启，启动后每 12 小时检查一次', `<span class="set-switch ${state.settings.autoUpdate === false ? '' : 'on'}"></span>`)}
+        ${settingsRow('update', 'blue', '⇪', '软件更新', updateSummary(), updateExtra())}
+      </div>
     </section>`;
 }
 
@@ -1114,7 +1209,7 @@ const openTabs = new Set(); // hostId 集合（用于侧栏高亮）
 let seq = 0;
 let mobilePage = 'control';
 let mobilePreviousPage = null;
-const isMobile = () => window.innerWidth <= 860;
+const isMobile = () => native.platform !== 'desktop' && window.innerWidth <= 860;
 
 function activeTab() { return activeSid ? tabs.get(activeSid) : null; }
 function activeHost() { const t = activeTab(); return t ? state.hosts.find((h) => h.id === t.hostId) : null; }
@@ -1133,6 +1228,26 @@ function updateMobileChrome() {
     const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page)) || (key === 'me' && ['settings', 'account'].includes(page));
     b.classList.toggle('active', active);
   });
+  $('#mobileHostCount').textContent = String(state.hosts.length);
+  $('#mobilePackCount').textContent = String((state.snippets || []).length);
+  $('#mobileKeyCount').textContent = String((state.keys || []).length);
+  if (desktopNavMode) {
+    const tabsBar = $('#tabs');
+    const status = $('#statusbar');
+    if (tabsBar) tabsBar.hidden = page !== 'terminal';
+    if (status) status.hidden = page !== 'terminal';
+    $('#mobileControl').hidden = page !== 'control';
+    $('#connectPage').hidden = page !== 'connect';
+    $('#mePage').hidden = page !== 'me';
+    $('#settingsPage').hidden = page !== 'settings';
+    $('#accountPage').hidden = page !== 'account';
+    const dock = $('#termDock');
+    if (dock) dock.hidden = true;
+    if ($('#main')) $('#main').classList.toggle('terminal-mode', page === 'terminal');
+    if ($('#mobileNav')) $('#mobileNav').hidden = false;
+    updateKeybar();
+    return;
+  }
   if (isMobile()) {
     const tabsBar = $('#tabs');
     const status = $('#statusbar');
@@ -1143,9 +1258,6 @@ function updateMobileChrome() {
     $('#mePage').hidden = page !== 'me';
     $('#settingsPage').hidden = page !== 'settings';
     $('#accountPage').hidden = page !== 'account';
-    $('#mobileHostCount').textContent = String(state.hosts.length);
-    $('#mobilePackCount').textContent = String((state.snippets || []).length);
-    $('#mobileKeyCount').textContent = String((state.keys || []).length);
     const dock = $('#termDock');
     const showDock = page === 'terminal' && !!activeTab();
     if (dock) { dock.hidden = !showDock; if (showDock) renderTermDock(); }
@@ -1156,7 +1268,7 @@ function updateMobileChrome() {
 }
 
 function showMobilePage(page) {
-  if (!isMobile()) return;
+  if (!isMobile() && !desktopNavMode) return;
   if (page === 'terminal' && !activeTab()) page = 'control';
   if (page === 'terminal' && mobilePage !== 'terminal') mobilePreviousPage = mobilePage;
   mobilePage = page;
@@ -1406,7 +1518,7 @@ $('#btnLocalTerminal').onclick = () => connectLocal();
 function activateTab(sid) {
   const tab = tabs.get(sid); if (!tab) return;
   activeSid = sid;
-  if (isMobile()) {
+  if (isMobile() || desktopNavMode) {
     if (mobilePage !== 'terminal') mobilePreviousPage = mobilePage;
     mobilePage = 'terminal';
   }
@@ -1438,7 +1550,7 @@ function closeTab(sid) {
     activeSid = null;
     if (next) activateTab(next); else { $('#welcome').hidden = false; $('#statusHost').textContent = '未连接'; $('#statusText').textContent = '就绪'; $('#statusLatency').textContent = ''; }
   }
-  if (isMobile() && tabs.size === 0) { showMobilePage('control'); }
+  if ((isMobile() || desktopNavMode) && tabs.size === 0) { showMobilePage('control'); }
   else updateMobileChrome();
   updateKeybar();
   renderTabs(); renderHosts();
@@ -1466,6 +1578,14 @@ $('#tabs').addEventListener('click', (e) => {
 /* ------------------------------ 事件订阅 ------------------------------ */
 native.onEvent((ev) => {
   const tab = tabs.get(ev.sid);
+  if (ev.type === 'update') {
+    if (ev.phase === 'download') {
+      updateState.status = 'download';
+      updateState.progress = Number(ev.percent || 0);
+      refreshUpdateUI();
+    }
+    return;
+  }
   if (ev.type === 'data') {
     if (tab) tab.term.write(ev.data);
     return;
@@ -2205,7 +2325,7 @@ function renderAccount() {
 }
 
 function showHomeView(view) {
-  if (isMobile()) { showMobilePage(view || state.sideView); return; }
+  if (isMobile() || desktopNavMode) { showMobilePage(view || state.sideView); return; }
   activeFilter = '';
   $('#search').value = '';
   setSideView(view || state.sideView);
@@ -2229,8 +2349,8 @@ $('#btnSettings').onclick = () => settingsModal();
 $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
 
 /* ------------------------------ 移动端三页交互 ------------------------------ */
-$('#mobileVault').onclick = () => { if (isMobile()) openAccountPage(); else openAccountPanel(); };
-$('#meAccount').onclick = () => { if (isMobile()) openAccountPage(); else openAccountPanel(); };
+$('#mobileVault').onclick = () => { if (isMobile() || desktopNavMode) openAccountPage(); else openAccountPanel(); };
+$('#meAccount').onclick = () => { if (isMobile() || desktopNavMode) openAccountPage(); else openAccountPanel(); };
 $('#btnAccountBack').onclick = () => showMobilePage('me');
 $('#accountBody').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-acct]');
@@ -2263,7 +2383,7 @@ $('#accountBody').addEventListener('click', (e) => {
   if (act === 'logout') return logoutAccount();
   if (act === 'delete') return deleteAccountModal();
 });
-$('#meSettings').onclick = () => { if (isMobile()) showMobilePage('settings'); else settingsModal(); };
+$('#meSettings').onclick = () => { if (isMobile() || desktopNavMode) showMobilePage('settings'); else settingsModal(); };
 $('#meFeedback').onclick = () => toast('反馈入口还在接入中');
 $('#meAbout').onclick = () => toast('云枢 SSH v' + (native.appVersion || '1.1.0'));
 $('#btnSettingsBack').onclick = () => showMobilePage('me');
@@ -2311,6 +2431,18 @@ $('#settingsBody').addEventListener('click', (e) => {
     return;
   }
   if (act === 'storage') return openStorageManager();
+  if (act === 'autoUpdate') {
+    state.settings.autoUpdate = state.settings.autoUpdate === false;
+    persist(); renderSettingsPage();
+    if (state.settings.autoUpdate) checkAppUpdate(false);
+    toast(state.settings.autoUpdate ? '自动检查更新已开启' : '自动检查更新已关闭', 'ok');
+    return;
+  }
+  if (act === 'update') {
+    if (updateState.status === 'available') installAppUpdate();
+    else checkAppUpdate(false);
+    return;
+  }
 });
 /* 安卓返回键：先关弹窗/侧栏，再按移动端层级返回，只有控制台首页才退到桌面 */
 window.YunshuBack = function () {
@@ -2604,7 +2736,7 @@ function renderTermDock() {
   $('#termHostIcon').innerHTML = osIcon(key);
   $('#termHostName').textContent = host ? (host.name || host.host) : (t.local ? '本地终端' : t.name || '终端');
   $('#termHostDot').hidden = t.status !== 'connected';
-  $('#termDock').hidden = !(isMobile() && mobilePage === 'terminal');
+  $('#termDock').hidden = !((isMobile() || desktopNavMode) && mobilePage === 'terminal');
   $('#termKeyboard').hidden = !termKbOpen;
   renderTermMiniKeys();
   syncTermKbButton();
@@ -2723,8 +2855,9 @@ renderSide();
 renderAccount();
 renderTabs();
 syncApi.badge();
-if (isMobile()) showMobilePage('control');
+if (isMobile() || desktopNavMode) showMobilePage('control');
 updateMobileChrome();
+maybeAutoCheckUpdate();
 setTimeout(() => renderSide(), 0);
 
 (async () => {

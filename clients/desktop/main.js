@@ -5,6 +5,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 const ssh = require('./ssh');
 const sftp = require('./sftp');
+const updater = require('./updater');
 
 const VERSION = require('./package.json').version;
 let win = null;
@@ -86,7 +87,9 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 app.on('before-quit', () => { try { sftp.disposeAll(); } catch {} });
 
 /* ----------------------------- IPC ----------------------------- */
-ipcMain.handle('app:info', () => ({ version: VERSION, platform: process.platform }));
+ipcMain.handle('app:info', () => ({ version: VERSION, platform: process.platform, build: updater.buildInfo().build || 0 }));
+ipcMain.handle('update:check', () => updater.check());
+ipcMain.handle('update:install', async () => updater.install((p) => emit(p)));
 
 ipcMain.handle('ssh:connect', (e, opts) => {
   const sid = ssh.startSession(opts, emit);

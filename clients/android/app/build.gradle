@@ -11,6 +11,9 @@ def releaseStorePass = System.getenv('YUNSHU_KEYSTORE_PASSWORD') ?: signingProps
 def releaseKeyPass = System.getenv('YUNSHU_KEY_PASSWORD') ?: signingProps.getProperty('keyPassword', '')
 def releaseKeyAlias = System.getenv('YUNSHU_KEY_ALIAS') ?: signingProps.getProperty('keyAlias', 'yunshu')
 
+def buildCode = (findProperty('versionCode') ?: System.getenv('YUNSHU_VERSION_CODE') ?: '2').toString().toInteger()
+def buildName = (findProperty('versionName') ?: System.getenv('YUNSHU_VERSION_NAME') ?: '1.1.0').toString()
+
 android {
     namespace 'com.yunshu.ssh'
     compileSdk 34
@@ -19,8 +22,8 @@ android {
         applicationId 'com.yunshu.ssh'
         minSdk 26
         targetSdk 34
-        versionCode 2
-        versionName '1.1.0'
+        versionCode buildCode
+        versionName buildName
     }
 
     signingConfigs {

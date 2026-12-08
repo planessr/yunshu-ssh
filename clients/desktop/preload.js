@@ -48,5 +48,8 @@ contextBridge.exposeInMainWorld('yunshu', {
 
   syncRequest: (opts) => ipcRenderer.invoke('sync:request', opts),
   exportBackup: (json) => ipcRenderer.invoke('backup:export', json),
-  importBackup: () => ipcRenderer.invoke('backup:import')
+  importBackup: () => ipcRenderer.invoke('backup:import'),
+
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateInstall: () => ipcRenderer.invoke('update:install')
 });

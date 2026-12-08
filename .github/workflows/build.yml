@@ -16,6 +16,9 @@ jobs:
       - name: Install deps
         working-directory: clients/desktop
         run: npm ci
+      - name: Stamp Windows build number
+        working-directory: clients/desktop
+        run: node -e "const fs=require('fs');const p='build-info.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.build=Number(process.env.GITHUB_RUN_NUMBER||0);fs.writeFileSync(p,JSON.stringify(j));"
       - name: Package portable Windows app
         working-directory: clients/desktop
         run: npm run pack:win
@@ -66,7 +69,7 @@ jobs:
           YUNSHU_KEY_PASSWORD: ${{ secrets.YUNSHU_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon -PversionCode="${GITHUB_RUN_NUMBER}" -PversionName="1.1.0"
       - name: Verify signature
         working-directory: clients/android
         run: |
@@ -111,6 +114,7 @@ jobs:
           cp server/scripts/install.sh out/install.sh
           cd out
           sha256sum * > "SHA256SUMS-${RELEASE_VERSION}.txt"
+          VERSION="$RELEASE_VERSION" RUN="$GITHUB_RUN_NUMBER" REPO="$GITHUB_REPOSITORY" TAG="$RELEASE_TAG" node ../scripts/make-update-json.js
           ls -lh
       - name: Upload every build to the existing release
         env:

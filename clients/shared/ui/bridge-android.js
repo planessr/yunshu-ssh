@@ -39,7 +39,7 @@
 
   window.yunshu = {
     platform: 'android',
-    appVersion: '1.0.0',
+    appVersion: '1.1.0',
     capabilities: { sftp: true, downloads: true, persistent: true },
 
     connect: (opts) => call('connect', opts, 60000),
@@ -66,6 +66,9 @@
 
     syncRequest: (opts) => call('sync', opts, 30000),
     exportBackup: () => call('backup.export', {}).then((r) => r).catch(() => ({ canceled: true })),
-    importBackup: () => call('backup.import', {}).catch(() => null)
+    importBackup: () => call('backup.import', {}).catch(() => null),
+
+    updateCheck: () => call('update.check', {}, 60000),
+    updateInstall: () => call('update.install', {}, 180000)
   };
 })();

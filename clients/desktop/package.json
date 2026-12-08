@@ -33,6 +33,8 @@
       "preload.js",
       "ssh.js",
       "sftp.js",
+      "updater.js",
+      "build-info.json",
       "renderer/**/*",
       "package.json"
     ],

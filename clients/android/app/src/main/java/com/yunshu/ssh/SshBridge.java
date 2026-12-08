@@ -103,6 +103,8 @@ public class SshBridge {
                     case "sftp.writeChunk": doWriteChunk(req); break;
                     case "sftp.download": doDownload(req); break;
                     case "sync": doSync(req); break;
+                    case "update.check": ok(reqId, new AppUpdater(context, this::emit).check()); break;
+                    case "update.install": ok(reqId, new AppUpdater(context, this::emit).install()); break;
                     case "backup.export": ok(reqId, new JSONObject().put("canceled", true)); break;
                     case "backup.import": ok(reqId, JSONObject.NULL); break;
                     default: fail(reqId, "未知操作：" + action);
