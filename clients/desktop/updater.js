@@ -66,7 +66,8 @@ async function check() {
     version: manifest.version || '',
     notes: manifest.notes || '',
     size: manifest.windows && manifest.windows.size || 0,
-    publishedAt: manifest.publishedAt || ''
+    publishedAt: manifest.publishedAt || '',
+    history: Array.isArray(manifest.history) ? manifest.history : []
   };
 }
 

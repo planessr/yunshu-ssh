@@ -424,16 +424,69 @@ function refreshUpdateUI() {
   syncUpdateProgress();
 }
 function formatUpdateNotes(notes) {
-  return esc(String(notes || '')).replace(/^### (.+)$/gm, '<b style="color:#e8f0f6;font-size:13px">$1</b>').replace(/^## (.+)$/gm, '<b style="color:#e8f0f6;font-size:13px">$1</b>').replace(/^\s*- /gm, '• ');
+  const clean = String(notes || '')
+    .replace(/^##\s*更新内容\s*$/gm, '')
+    .replace(/^###\s*/gm, '')
+    .replace(/^##\s*/gm, '')
+    .trim();
+  return esc(clean)
+    .replace(/^\s*- /gm, '• ')
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 }
+
+function updateHistoryEntries(info) {
+  const raw = Array.isArray(info && info.history) ? info.history : [];
+  const entries = raw
+    .filter((x) => x && String(x.notes || '').trim())
+    .map((x) => ({
+      version: String(x.version || info.version || ''),
+      build: Number(x.build || 0),
+      notes: String(x.notes || ''),
+      publishedAt: x.publishedAt || ''
+    }));
+  if (entries.length) return entries;
+  if (info && String(info.notes || '').trim()) {
+    return [{ version: String(info.version || ''), build: Number(info.build || 0), notes: String(info.notes || ''), publishedAt: info.publishedAt || '' }];
+  }
+  return [];
+}
+
+function updateNoteCard(entry, latest, currentBuild) {
+  const current = Number(entry.build || 0) === Number(currentBuild || 0);
+  const tag = latest
+    ? '<span class="up-tag latest">最新版本</span>'
+    : (current ? '<span class="up-tag history">当前使用</span>' : '<span class="up-tag history">历史版本</span>');
+  const version = entry.version ? `<span class="up-ver">v${esc(entry.version)}</span>` : '';
+  return `<div class="up-note-card ${latest ? 'latest' : 'history'}">
+    <div class="up-note-head">
+      <div class="up-note-title"><b>构建 ${esc(String(entry.build || '—'))}</b>${version}</div>
+      ${tag}
+    </div>
+    <div class="up-note-body">${formatUpdateNotes(entry.notes).replace(/\n/g, '<br>')}</div>
+  </div>`;
+}
+
 function showUpdateModal(info) {
   if (updateState.modalOpen || updateState.status === 'download' || updateState.status === 'installing') return;
   updateState.modalOpen = true;
   const i = info || updateState.info || {};
-  const notes = String(i.notes || '').trim() || '本次更新优化了客户端体验，建议尽快安装。';
-  openModal(`<h2>发现新版本${i.version ? ' v' + esc(i.version) : ''}${i.build ? '<span style="font-size:11px;color:#7d8a97;font-weight:400"> · 构建 ' + esc(String(i.build)) + '</span>' : ''}</h2>
+  const entries = updateHistoryEntries(i);
+  if (!entries.length) entries.push({ version: i.version || '', build: i.build || 0, notes: '本次更新优化了客户端体验，建议尽快安装。' });
+  const latest = entries[0];
+  const older = entries.slice(1);
+  const currentBuild = Number(i.currentVersionCode || i.currentBuild || 0);
+  const olderHtml = older.length
+    ? `<div class="up-section-title history">历史更新 <span>${older.length}</span></div>
+       <div class="up-history-list">${older.map((entry) => updateNoteCard(entry, false, currentBuild)).join('')}</div>`
+    : '';
+  openModal(`<div class="up-head-row">
+      <h2>发现新版本${i.version ? ' v' + esc(i.version) : ''}</h2>
+      <div class="up-legend"><span><i class="up-dot latest"></i>最新版本</span><span><i class="up-dot history"></i>当前 / 历史版本</span></div>
+    </div>
     <div class="sub">${i.size ? esc(fmtBytesShort(i.size)) + ' · ' : ''}先下载并校验，再交给系统安装器；覆盖安装会保留现有数据。</div>
-    <div class="update-notes">${formatUpdateNotes(notes).replace(/\n/g, '<br>')}</div>
+    <div class="up-section-title latest">本次更新</div>
+    <div class="up-latest-wrap">${updateNoteCard(latest, true, currentBuild)}</div>
+    ${olderHtml}
     <div class="modal-actions"><button class="ghost" id="upLater">稍后</button><button class="primary" id="upNow">立即更新</button></div>`,
   (close) => {
     updateState.modalOpen = false;

@@ -106,7 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p out
+          mkdir -p out old
+          gh release download "$RELEASE_TAG" -p update.json -D old || true
           cp artifacts/portable/*.zip "out/yunshu-ssh-windows-${RELEASE_VERSION}.zip"
           cp artifacts/installer/*.exe "out/yunshu-ssh-setup-${RELEASE_VERSION}.exe"
           cp artifacts/android/app-release.apk "out/yunshu-ssh-${RELEASE_VERSION}.apk"
@@ -117,7 +118,7 @@ jobs:
           cd out
           sha256sum * > "SHA256SUMS-${RELEASE_VERSION}.txt"
           NOTES="$(gh release view "$RELEASE_TAG" --json body --jq '.body' | awk '/^## 资产/{exit} {print}')"
-          VERSION="$RELEASE_VERSION" RUN="$GITHUB_RUN_NUMBER" REPO="$GITHUB_REPOSITORY" TAG="$RELEASE_TAG" NOTES="$NOTES" node ../scripts/make-update-json.js
+          VERSION="$RELEASE_VERSION" RUN="$GITHUB_RUN_NUMBER" REPO="$GITHUB_REPOSITORY" TAG="$RELEASE_TAG" NOTES="$NOTES" OLD_MANIFEST="../old/update.json" node ../scripts/make-update-json.js
           ls -lh
       - name: Upload every build to the existing release
         env:

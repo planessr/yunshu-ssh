@@ -71,6 +71,8 @@ public class AppUpdater {
         out.put("notes", manifest.optString("notes", ""));
         out.put("size", android.optLong("size", 0));
         out.put("publishedAt", manifest.optString("publishedAt", ""));
+        JSONArray history = manifest.optJSONArray("history");
+        if (history != null) out.put("history", history);
         return out;
     }
 
