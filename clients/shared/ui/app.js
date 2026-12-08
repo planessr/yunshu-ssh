@@ -79,6 +79,46 @@ const uid = () => 'h_' + Math.random().toString(36).slice(2, 8) + Date.now().toS
 const nowIso = () => new Date().toISOString();
 const TERM_THEMES = {
   classic: { label: '经典黑绿', bg: '#05080b', fg: '#d7e2ea', cursor: '#3ddc97', selection: '#1f3a2e', bars: ['#3ddc97','#58a6ff','#e3b341','#ff7b72'] },
+  abyss: {
+    label: '深黑墨绿', bg: '#000302', fg: '#35c98c', cursor: '#00ff9c', selection: '#06251b',
+    bars: ['#35c98c','#1f7a5a','#0f4a36','#a7e3c6'],
+    ansi: {
+      black: '#03120c', red: '#2f8f6c', green: '#35c98c', yellow: '#7fd6a2',
+      blue: '#2c9c78', magenta: '#4fbf9a', cyan: '#58d6b8', white: '#b8e6ce',
+      brightBlack: '#1b3b2e', brightRed: '#4fbf95', brightGreen: '#63e6b2', brightYellow: '#a7e3c6',
+      brightBlue: '#4fd1a5', brightMagenta: '#7fe0bd', brightCyan: '#8af0d5', brightWhite: '#d9f5e9'
+    }
+  },
+  matrix: {
+    label: '矩阵荧光', bg: '#000200', fg: '#2bff7a', cursor: '#b6ff3b', selection: '#03260e',
+    bars: ['#2bff7a','#00c853','#0b6b34','#9dffbe'],
+    ansi: {
+      black: '#001a08', red: '#00a844', green: '#2bff7a', yellow: '#7dffab',
+      blue: '#00d96a', magenta: '#4dff9a', cyan: '#66ffb0', white: '#c2ffd8',
+      brightBlack: '#00521f', brightRed: '#3dff8c', brightGreen: '#62ffa1', brightYellow: '#b6ffc8',
+      brightBlue: '#4dff9a', brightMagenta: '#8cffba', brightCyan: '#a6ffd0', brightWhite: '#e8fff0'
+    }
+  },
+  pine: {
+    label: '松针灰绿', bg: '#04100c', fg: '#a9c8b6', cursor: '#52d6a3', selection: '#123328',
+    bars: ['#52d6a3','#86c6a0','#c6b87a','#7ba8b8'],
+    ansi: {
+      black: '#0a1712', red: '#c27b72', green: '#86c6a0', yellow: '#c6b87a',
+      blue: '#7ba8b8', magenta: '#9c9ac2', cyan: '#80c6bc', white: '#cfe2d7',
+      brightBlack: '#314a40', brightRed: '#d99a92', brightGreen: '#a9d8bd', brightYellow: '#ded29a',
+      brightBlue: '#9cc1cf', brightMagenta: '#bab8d8', brightCyan: '#a3dbd2', brightWhite: '#f0faf5'
+    }
+  },
+  moss: {
+    label: '苔藓橄榄', bg: '#060b04', fg: '#c2d49a', cursor: '#9ee55b', selection: '#1c2c12',
+    bars: ['#9ee55b','#6f8f4a','#c6b87a','#b39a9a'],
+    ansi: {
+      black: '#14180d', red: '#b8846a', green: '#a9c47a', yellow: '#cfc07a',
+      blue: '#8aa88c', magenta: '#b39a9a', cyan: '#9cc4b0', white: '#dbe4c8',
+      brightBlack: '#3b4632', brightRed: '#d0a085', brightGreen: '#c4dc95', brightYellow: '#e5d89a',
+      brightBlue: '#aec4b0', brightMagenta: '#d1b8b8', brightCyan: '#bfe0cf', brightWhite: '#f2f7e6'
+    }
+  },
   midnight: { label: '深海蓝', bg: '#07101d', fg: '#d5e4f7', cursor: '#60a5fa', selection: '#17335a', bars: ['#60a5fa','#a78bfa','#34d399','#fbbf24'] },
   paper: { label: '纸张白', bg: '#f4f2ec', fg: '#30363b', cursor: '#167d5a', selection: '#cfe3d8', bars: ['#0f766e','#2563eb','#b45309','#dc2626'] },
   amber: { label: '琥珀', bg: '#120d06', fg: '#f0d8a8', cursor: '#f5b84d', selection: '#3a2a12', bars: ['#f5b84d','#fb923c','#f87171','#a3e635'] },
@@ -89,13 +129,14 @@ const CURSOR_STYLES = [['block','方块'],['underline','下划线'],['bar','竖�
 const SCROLLBACKS = [1000, 2000, 5000];
 const HEARTBEATS = [15, 30, 60];
 const TEXT_COLORS = [
-  ['终端绿', '#3ddc97'], ['青色', '#67e8f9'], ['琥珀', '#fbbf24'],
+  ['终端绿', '#3ddc97'], ['墨绿', '#35c98c'], ['荧光绿', '#2bff7a'],
+  ['灰绿', '#a9c8b6'], ['青色', '#67e8f9'], ['琥珀', '#fbbf24'],
   ['粉色', '#f472b6'], ['天蓝', '#93c5fd'], ['冷白', '#d7e2ea']
 ];
 function termTheme() {
   const t = TERM_THEMES[state.settings.theme] || TERM_THEMES.classic;
   const fg = state.settings.textColor || t.fg;
-  return {
+  return Object.assign({
     background: t.bg, foreground: fg, cursor: t.cursor, cursorAccent: t.bg,
     selectionBackground: t.selection,
     black: '#1f2933', red: '#f87171', green: '#4ade80', yellow: '#fbbf24',
@@ -103,7 +144,7 @@ function termTheme() {
     brightBlack: '#6b7a89', brightRed: '#fca5a5', brightGreen: '#86efac',
     brightYellow: '#fde68a', brightBlue: '#93c5fd', brightMagenta: '#d8b4fe',
     brightCyan: '#67e8f9', brightWhite: '#ffffff'
-  };
+  }, t.ansi || {}, { white: fg });
 }
 function currentKeybarKeys() {
   const raw = state.settings.keybarKeys;
@@ -1087,7 +1128,8 @@ function renderSettingsPage() {
   const s = state.settings;
   const fsButtons = FS_LEVELS.map((n) => `<button data-fs="${n}" class="${Number(s.fontSize) === n ? 'active' : ''}"><span style="font-size:${n}px">Aa</span></button>`).join('');
   const swatches = Object.entries(TERM_THEMES).map(([key, t]) => `<button data-theme="${key}" class="theme-swatch ${s.theme === key || (!s.theme && key === 'classic') ? 'active' : ''}" title="${t.label}" style="--sw-bg:${t.bg};--sw-fg:${t.fg}">
-      <i style="background:${t.bars[0]}"></i><i style="background:${t.bars[1]}"></i><i style="background:${t.bars[2]}"></i><i style="background:${t.bars[3]}"></i>
+      <span class="sw-bars"><i style="background:${t.bars[0]}"></i><i style="background:${t.bars[1]}"></i><i style="background:${t.bars[2]}"></i><i style="background:${t.bars[3]}"></i></span>
+      <em style="color:${t.fg}">${t.label}</em>
     </button>`).join('');
   const cursorLabel = (CURSOR_STYLES.find(([k]) => k === (s.cursorStyle || 'block')) || CURSOR_STYLES[0])[1];
   const colorIdx = TEXT_COLORS.findIndex(([, hex]) => hex === s.textColor);
@@ -1108,6 +1150,7 @@ function renderSettingsPage() {
       <div class="set-group terminal-group">
         <div class="fs-picker" id="fsPicker">${fsButtons}</div>
         <div class="theme-picker" id="themePicker">${swatches}</div>
+        <div class="theme-current" id="themeCurrent">当前主题 · ${themeNow.label}</div>
         <div class="term-preview" style="background:${themeNow.bg};color:${fgNow}"><span>root@yunshu</span><b style="color:${themeNow.cursor}">~$</b> ssh 192.168.1.10 <i style="background:${themeNow.cursor}"></i></div>
         ${settingsRow('textColor', 'white', `<i class="color-dot" style="background:${colorDot}"></i>`, '终端字体颜色', colorLabel)}
         ${settingsRow('font', 'coral', 'Aa', '终端字体', 'JetBrains Mono')}
@@ -2502,6 +2545,11 @@ $('#settingsBody').addEventListener('click', (e) => {
   const theme = e.target.closest('[data-theme]');
   if (theme) {
     state.settings.theme = theme.dataset.theme;
+    const now = TERM_THEMES[state.settings.theme];
+    if (now) {
+      const label = $('#themeCurrent');
+      if (label) label.textContent = '当前主题 · ' + now.label;
+    }
     state.settings.textColor = '';
     persist(); applyTermSettings(); renderSettingsPage(); return;
   }

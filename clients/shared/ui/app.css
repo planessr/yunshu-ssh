@@ -1153,3 +1153,40 @@ body.desktop-nav #mobileControl .desktop-page-title { display: block; margin-bot
 .about-tip { margin-top: 16px; color: #7b8996; font-size: 11.5px; line-height: 1.8; }
 @keyframes updatePulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.86); } }
 @keyframes updateBounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+
+/* ---------------- terminal theme gallery ---------------- */
+.theme-swatch {
+  height: 46px;
+  padding: 5px 5px 4px;
+}
+.theme-swatch .sw-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.theme-swatch em {
+  display: block;
+  font-style: normal;
+  font-size: 8.5px;
+  line-height: 10px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: .9;
+}
+.theme-current {
+  padding: 0 10px 8px;
+  font-size: 9px;
+  color: #7d8a97;
+  border-bottom: 1px solid #192129;
+}
+body.desktop-nav .theme-swatch {
+  height: 46px;
+  padding: 5px 5px 4px;
+}
+@media (max-width: 860px) {
+  .theme-swatch { height: 42px; }
+  .theme-swatch em { font-size: 8px; line-height: 9px; }
+  body.desktop-nav .theme-swatch { height: 42px; }
+}
