@@ -6,24 +6,19 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const { open } = require('./db');
 const { loadMasterKey, encrypt, decrypt, hashPassword, verifyPassword, randToken } = require('./crypto');
-const { SSHManager, describeError } = require('./sshmanager');
 const pkg = require('../package.json');
+const { randomInt } = require('node:crypto');
 
 const DATA_DIR = process.env.WEBSSH_DATA || path.join(__dirname, '..', 'data');
 const PORT = Number(process.env.PORT || 8022);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-/** 单文件上传上限（字节），默认 4GB */
-const MAX_UPLOAD = Number(process.env.MAX_UPLOAD || 4 * 1024 * 1024 * 1024);
-/** 套餐默认额度 */
-const PLANS = { free: { hosts: 5, devices: 2 }, pro: { hosts: 50, devices: 5 } };
 /** 是否开放邀请码注册，ALLOW_REGISTER=0 可整体关闭 */
 const ALLOW_REGISTER = process.env.ALLOW_REGISTER !== '0';
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = open(DATA_DIR);
 const key = loadMasterKey(DATA_DIR);
-const ssh = new SSHManager(db, key);
 
 const now = () => new Date().toISOString();
 
@@ -31,7 +26,7 @@ const now = () => new Date().toISOString();
 function inviteCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
-  for (let i = 0; i < 8; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  for (let i = 0; i < 8; i++) out += alphabet[randomInt(alphabet.length)];
   return out;
 }
 
@@ -53,14 +48,33 @@ function parseCookies(req) {
 
 function accountBlocked(u) {
   if (u.disabled) return '账号已被停用，请联系管理员';
-  if (u.expires_at && Date.parse(u.expires_at) < Date.now()) return '账号已到期，请续费或联系管理员';
   return null;
 }
 
+function planById(id) {
+  return db.get('SELECT * FROM plans WHERE id = ?', String(id || ''));
+}
+function planForUser(u) {
+  if (u.plan === 'custom') {
+    return {
+      id: 'custom', name: '自定义套餐', description: '管理员单独配置',
+      days: 0, max_hosts: u.max_hosts || 5, max_devices: u.max_devices || 2,
+      price_cents: 0, features: '', active: 1
+    };
+  }
+  const selected = planById(u.plan);
+  const expired = !!(u.plan_expires_at && Date.parse(u.plan_expires_at) <= Date.now());
+  if (!selected || expired) return planById('free') || { id: 'free', name: 'Free 免费版', days: 0, max_hosts: 5, max_devices: 2, price_cents: 0, features: '', active: 1 };
+  return selected;
+}
+function planLimits(u) {
+  const p = planForUser(u);
+  return { maxHosts: Number(p.max_hosts || 5), maxDevices: Number(p.max_devices || 2) };
+}
+
 function currentUser(req) {
-  let tok = parseCookies(req).wt;
   const auth = req.headers.authorization || '';
-  if (!tok && /^Bearer\s+/i.test(auth)) tok = auth.replace(/^Bearer\s+/i, '').trim();
+  let tok = /^Bearer\s+/i.test(auth) ? auth.replace(/^Bearer\s+/i, '').trim() : parseCookies(req).wt;
   if (!tok) return null;
   const s = db.get('SELECT * FROM auth_sessions WHERE token = ?', tok);
   if (!s) return null;
@@ -69,10 +83,13 @@ function currentUser(req) {
   if (Date.now() - Date.parse(s.last_seen) > 5 * 60 * 1000) {
     db.run('UPDATE auth_sessions SET last_seen = ? WHERE token = ?', now(), tok);
   }
+  const effective = planForUser(u);
+  const limits = planLimits(u);
   return {
     id: u.id, username: u.username, isAdmin: !!u.is_admin, token: tok, session: s,
-    plan: u.plan || 'free', maxHosts: u.max_hosts || 5, maxDevices: u.max_devices || 2,
-    disabled: !!u.disabled, expiresAt: u.expires_at || null,
+    plan: effective.id, planName: effective.name, maxHosts: limits.maxHosts, maxDevices: limits.maxDevices,
+    planExpiresAt: effective.id === 'free' ? null : (u.plan_expires_at || null),
+    planSource: u.plan_source || 'manual', disabled: !!u.disabled, expiresAt: u.expires_at || null,
     nickname: u.nickname || '', email: u.email || ''
   };
 }
@@ -113,27 +130,6 @@ function broadcast(userId, event, payload) {
     if (c.userId !== userId) continue;
     if (c.ws.readyState === 1) c.ws.send(msg);
   }
-}
-
-/* ------------------------------------------------------------------ */
-/* 主机凭据                                                            */
-/* ------------------------------------------------------------------ */
-
-function hostPublic(row) {
-  return {
-    id: row.id, name: row.name, host: row.host, port: row.port, username: row.username,
-    authType: row.auth_type, hasSecret: !!row.secret_enc, hasPassphrase: !!row.passphrase_enc,
-    group: row.group_name, color: row.color, note: row.note,
-    persistent: !!row.persistent, fingerprint: row.fingerprint || null,
-    sort: row.sort, createdAt: row.created_at, updatedAt: row.updated_at, lastUsed: row.last_used,
-  };
-}
-
-function persistFingerprint(userId, hostId, fp) {
-  const row = db.get('SELECT * FROM hosts WHERE id = ? AND user_id = ?', hostId, userId);
-  if (!row || row.fingerprint) return;
-  db.run('UPDATE hosts SET fingerprint = ?, updated_at = ? WHERE id = ?', fp, now(), hostId);
-  broadcast(userId, 'host.updated', { host: hostPublic(db.get('SELECT * FROM hosts WHERE id = ?', hostId)) });
 }
 
 /* ------------------------------------------------------------------ */
@@ -178,8 +174,9 @@ app.post('/api/setup', (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !/^[\w.@-]{2,32}$/.test(username)) return res.status(400).json({ error: '用户名需 2-32 位，仅字母数字 _ . @ -' });
   if (!password || password.length < 8) return res.status(400).json({ error: '密码至少 8 位' });
-  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, created_at) VALUES (?,?,1,?,?,?,?)',
-    username, hashPassword(password), 'pro', PLANS.pro.hosts, PLANS.pro.devices, now());
+  const pro = planById('pro') || { max_hosts: 50, max_devices: 5 };
+  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, plan_expires_at, plan_source, created_at) VALUES (?,?,1,?,?,?,?,?,?)',
+    username, hashPassword(password), 'pro', pro.max_hosts, pro.max_devices, null, 'manual', now());
   const uid = Number(db.get('SELECT id FROM users WHERE username = ?', username).id);
   const tok = randToken();
   db.run('INSERT INTO auth_sessions (token,user_id,ip,ua,created_at,last_seen) VALUES (?,?,?,?,?,?)',
@@ -190,7 +187,7 @@ app.post('/api/setup', (req, res) => {
 
 app.get('/api/public/config', (req, res) => {
   const needSetup = db.get('SELECT COUNT(*) AS c FROM users').c === 0;
-  res.json({ needSetup, allowRegister: ALLOW_REGISTER, plans: PLANS });
+  res.json({ needSetup, allowRegister: ALLOW_REGISTER, plans: db.all('SELECT id,name,days,max_hosts,max_devices,price_cents,features FROM plans WHERE active = 1 ORDER BY sort, id') });
 });
 
 /* 邀请码注册，注册成功直接返回客户端令牌 */
@@ -208,9 +205,9 @@ app.post('/api/register', (req, res) => {
   if (inv.used >= inv.max_uses) return res.status(400).json({ error: '邀请码已用完' });
   if (db.get('SELECT id FROM users WHERE username = ?', username)) return res.status(409).json({ error: '用户名已存在' });
 
-  const plan = PLANS.free;
-  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, created_at) VALUES (?,?,0,?,?,?,?)',
-    username, hashPassword(password), 'free', plan.hosts, plan.devices, now());
+  const plan = planById('free') || { max_hosts: 5, max_devices: 2 };
+  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, plan_expires_at, plan_source, created_at) VALUES (?,?,0,?,?,?,?,?,?)',
+    username, hashPassword(password), 'free', plan.max_hosts, plan.max_devices, null, 'manual', now());
   db.run('UPDATE invite_codes SET used = used + 1 WHERE code = ?', code);
   const u = db.get('SELECT * FROM users WHERE username = ?', username);
   const tok = randToken();
@@ -237,7 +234,7 @@ app.post('/api/token', (req, res) => {
     const known = db.all(
       "SELECT DISTINCT device_id FROM auth_sessions WHERE user_id = ? AND ua LIKE 'client:%' AND device_id <> ''",
       u.id);
-    const limit = u.max_devices || 2;
+    const limit = planLimits(u).maxDevices;
     if (!known.some((d) => d.device_id === did) && known.length >= limit) {
       return res.status(403).json({ error: `设备数已达上限（${limit} 台），请先在网页后台移除旧设备或升级套餐` });
     }
@@ -277,7 +274,8 @@ app.get('/api/me', requireAuth, (req, res) => {
   res.json({
     user: {
       id: req.user.id, username: req.user.username, isAdmin: req.user.isAdmin,
-      plan: req.user.plan, maxHosts: req.user.maxHosts, maxDevices: req.user.maxDevices,
+      plan: req.user.plan, planName: req.user.planName, planExpiresAt: req.user.planExpiresAt,
+      maxHosts: req.user.maxHosts, maxDevices: req.user.maxDevices,
       expiresAt: req.user.expiresAt, nickname: req.user.nickname || '', email: req.user.email || ''
     },
     usage: userUsage(req.user.id),
@@ -313,31 +311,226 @@ app.post('/api/account/delete', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
+function syncStats(uid) {
+  const row = db.get('SELECT hosts_count, snippets_count, packs_count, updated_at, data FROM sync_blobs WHERE user_id = ?', uid);
+  let hosts = Number(row && row.hosts_count) || 0;
+  let snippets = Number(row && row.snippets_count) || 0;
+  let packs = Number(row && row.packs_count) || 0;
+  if (row && (!hosts || !snippets || !packs) && row.data) {
+    try {
+      const payload = JSON.parse(decrypt(row.data, key));
+      hosts = Array.isArray(payload.hosts) ? payload.hosts.length : 0;
+      packs = Array.isArray(payload.snippets) ? payload.snippets.length : 0;
+      snippets = (payload.snippets || []).reduce((n, p) => n + ((p.commands || []).length), 0);
+      db.run('UPDATE sync_blobs SET hosts_count=?, snippets_count=?, packs_count=? WHERE user_id=?', hosts, snippets, packs, uid);
+    } catch {}
+  }
+  return { hosts, snippets, packs, lastSyncAt: row ? row.updated_at : null };
+}
+function onlineDeviceIds(uid) {
+  const ids = new Set();
+  for (const c of wsClients) if (c.userId === uid && c.deviceId) ids.add(c.deviceId);
+  return ids;
+}
 function userUsage(uid) {
-  const hosts = db.get('SELECT COUNT(*) AS c FROM hosts WHERE user_id = ?', uid).c;
-  const devices = db.get('SELECT COUNT(DISTINCT device_id) AS c FROM auth_sessions WHERE user_id = ? AND ua LIKE \'client:%\' AND device_id <> \'\'', uid).c;
-  return { hosts, devices };
+  const stats = syncStats(uid);
+  const devices = db.get(
+    "SELECT COUNT(DISTINCT device_id) AS c FROM auth_sessions WHERE user_id = ? AND device_id <> ''",
+    uid).c;
+  return { hosts: stats.hosts, devices, snippets: stats.snippets, packs: stats.packs, lastSyncAt: stats.lastSyncAt };
 }
 
-app.get('/api/users', requireAuth, (req, res) => {
-  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可查看' });
-  res.json(db.all(`SELECT id, username, is_admin, plan, max_hosts, max_devices, disabled, expires_at, created_at
-                   FROM users ORDER BY id`).map((u) => ({ ...u, usage: userUsage(u.id) })));
+function adminOnly(req, res, next) {
+  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可操作' });
+  next();
+}
+
+function userRowPublic(u) {
+  const effective = planForUser(u);
+  const limits = planLimits(u);
+  const usage = userUsage(u.id);
+  return {
+    id: u.id, username: u.username, isAdmin: !!u.is_admin, disabled: !!u.disabled,
+    plan: u.plan, effectivePlan: effective.id, planName: effective.name,
+    maxHosts: limits.maxHosts, maxDevices: limits.maxDevices,
+    planExpiresAt: u.plan_expires_at || null, planSource: u.plan_source || 'manual',
+    expiresAt: u.expires_at || null, nickname: u.nickname || '', email: u.email || '',
+    createdAt: u.created_at, usage, onlineDevices: onlineDeviceIds(u.id).size
+  };
+}
+
+function readSyncPayload(uid) {
+  const row = db.get('SELECT * FROM sync_blobs WHERE user_id = ?', uid);
+  if (!row || !row.data) return { payload: null, row: null };
+  try { return { payload: JSON.parse(decrypt(row.data, key)), row }; }
+  catch { return { payload: null, row }; }
+}
+
+function hostMeta(h) {
+  if (!h || !h.host) return null;
+  const authType = ['password', 'key', 'agent'].includes(h.authType) ? h.authType : ((h.privateKey || h.keyId) ? 'key' : 'password');
+  return {
+    id: String(h.id || ''), name: String(h.name || ''), group: String(h.group || '默认'),
+    host: String(h.host || ''), port: Number(h.port) || 22, username: String(h.username || ''),
+    authType, os: String(h.os || ''), note: String(h.note || '').slice(0, 500),
+    persistent: h.persistent !== false, updatedAt: h.updatedAt || '',
+    hasPassword: !!h.password, hasPrivateKey: !!(h.privateKey || h.keyId), keyId: String(h.keyId || '')
+  };
+}
+
+function snippetMeta(payload) {
+  const packs = Array.isArray(payload && payload.snippets) ? payload.snippets : [];
+  return packs.filter(Boolean).map((p) => ({
+    id: String(p.id || ''), name: String(p.name || '未命名'),
+    updatedAt: p.updatedAt || '', commandCount: (p.commands || []).length,
+    commands: (p.commands || []).filter((c) => c && c.text).map((c) => ({
+      id: String(c.id || ''), name: String(c.name || ''), text: String(c.text || '').slice(0, 4000)
+    }))
+  }));
+}
+
+function deviceListFor(uid) {
+  const known = new Map(db.all('SELECT * FROM devices WHERE user_id = ?', uid).map((d) => [d.id, d]));
+  const rows = db.all("SELECT device_id, ip, ua, created_at, last_seen FROM auth_sessions WHERE user_id = ? AND device_id <> '' ORDER BY last_seen DESC", uid);
+  const sessions = new Map();
+  for (const r of rows) {
+    if (!sessions.has(r.device_id)) {
+      const d = known.get(r.device_id) || {};
+      const platform = String(d.platform || (r.ua || '').replace(/^client:/, '') || 'unknown');
+      const name = d.name || (/android/i.test(platform) ? '安卓设备' : /win/i.test(platform) ? 'Windows 客户端' : /mac/i.test(platform) ? 'macOS 客户端' : /ios/i.test(platform) ? 'iPhone' : '未命名设备');
+      sessions.set(r.device_id, {
+        id: r.device_id, name, platform, ip: r.ip || '', ua: r.ua || '',
+        createdAt: d.created_at || r.created_at, lastSeen: r.last_seen,
+        online: onlineDeviceIds(uid).has(r.device_id)
+      });
+    }
+  }
+  return [...sessions.values()];
+}
+
+function planPublic(p) {
+  return {
+    id: p.id, name: p.name, description: p.description || '', days: Number(p.days) || 0,
+    maxHosts: Number(p.max_hosts) || 5, maxDevices: Number(p.max_devices) || 2,
+    priceCents: Number(p.price_cents) || 0, features: p.features || '',
+    active: !!p.active, sort: Number(p.sort) || 0
+  };
+}
+
+function makeRedeemCode(prefix) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = String(prefix || 'YS').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) + '-';
+  for (let i = 0; i < 8; i++) {
+    if (i === 4) out += '-';
+    out += alphabet[randomInt(alphabet.length)];
+  }
+  return out;
+}
+
+// Public plan catalog for logged-in clients.
+app.get('/api/plans', requireAuth, (req, res) => {
+  res.json(db.all('SELECT * FROM plans WHERE active = 1 ORDER BY sort, id').map(planPublic));
 });
 
-app.post('/api/users', requireAuth, (req, res) => {
-  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可添加成员' });
+app.get('/api/redeem/logs', requireAuth, (req, res) => {
+  res.json(db.all('SELECT * FROM redeem_logs WHERE user_id = ? ORDER BY id DESC LIMIT 30', req.user.id));
+});
+
+app.post('/api/redeem', requireAuth, (req, res) => {
+  if (hitLimit('redeem:' + req.ip, 12, 10 * 60 * 1000)) return res.status(429).json({ error: '兑换尝试过于频繁，请稍后再试' });
+  const code = String((req.body || {}).code || '').trim().toUpperCase();
+  if (!code) return res.status(400).json({ error: '请填写兑换码' });
+  const before = db.get('SELECT * FROM users WHERE id = ?', req.user.id);
+  if (!before) return res.status(404).json({ error: '用户不存在' });
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const c = db.get('SELECT * FROM redeem_codes WHERE code = ?', code);
+    if (!c) throw new Error('兑换码不存在');
+    if (c.revoked) throw new Error('兑换码已作废');
+    if (c.expires_at && Date.parse(c.expires_at) <= Date.now()) throw new Error('兑换码已过期');
+    if (c.used >= c.max_uses) throw new Error('兑换码已被使用完');
+    const target = planById(c.plan_id);
+    if (!target || !target.active) throw new Error('套餐已下架');
+    if (target.id === 'free') throw new Error('免费套餐无需兑换');
+    const current = planForUser(before);
+    const currentLimits = planLimits(before);
+    if (current.id !== 'free' && (target.max_hosts < currentLimits.maxHosts || target.max_devices < currentLimits.maxDevices)) {
+      throw new Error('当前套餐额度更高，暂不支持降级兑换；请联系管理员处理');
+    }
+    const days = Math.max(1, Math.min(3650, Number(c.days) || Number(target.days) || 30));
+    const base = (before.plan_expires_at && current.id !== 'free' && Date.parse(before.plan_expires_at) > Date.now())
+      ? Date.parse(before.plan_expires_at) : Date.now();
+    const afterExpiresAt = new Date(base + days * 864e5).toISOString();
+    db.run('UPDATE redeem_codes SET used = used + 1 WHERE code = ?', code);
+    db.run('UPDATE users SET plan=?, max_hosts=?, max_devices=?, plan_expires_at=?, plan_source=? WHERE id=?',
+      target.id, target.max_hosts, target.max_devices, afterExpiresAt, 'redeem', before.id);
+    db.run('INSERT INTO redeem_logs (code,user_id,plan_id,days,before_plan,before_expires_at,after_plan,after_expires_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      code, before.id, target.id, days, before.plan, before.plan_expires_at || null, target.id, afterExpiresAt, now());
+    db.exec('COMMIT');
+    const updated = db.get('SELECT * FROM users WHERE id = ?', before.id);
+    broadcast(before.id, 'plan.updated', { plan: target.id, planExpiresAt: afterExpiresAt });
+    res.json({ ok: true, plan: planPublic(target), expiresAt: afterExpiresAt, user: userRowPublic(updated) });
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    return res.status(400).json({ error: e.message || '兑换失败' });
+  }
+});
+
+app.get('/api/admin/overview', requireAuth, adminOnly, (req, res) => {
+  const total = db.get('SELECT COUNT(*) AS c FROM users').c;
+  const disabled = db.get('SELECT COUNT(*) AS c FROM users WHERE disabled = 1').c;
+  const online = new Set([...wsClients].filter((c) => c.deviceId).map((c) => c.userId + ':' + c.deviceId)).size;
+  const paid = db.get('SELECT COUNT(*) AS c FROM users WHERE plan <> \'free\' AND (plan_expires_at IS NULL OR plan_expires_at > ?)', now()).c;
+  const codes = db.get('SELECT COUNT(*) AS c FROM redeem_codes WHERE revoked = 0 AND used < max_uses AND (expires_at IS NULL OR expires_at > ?)', now()).c;
+  const redeemed = db.get('SELECT COUNT(*) AS c FROM redeem_logs WHERE created_at > ?', new Date(Date.now() - 30 * 864e5).toISOString()).c;
+  const expiring = db.get('SELECT COUNT(*) AS c FROM users WHERE plan_expires_at IS NOT NULL AND plan_expires_at > ? AND plan_expires_at < ?', now(), new Date(Date.now() + 7 * 864e5).toISOString()).c;
+  res.json({ users: total, disabled, paid, onlineDevices: online, availableCodes: codes, redeemed30d: redeemed, expiring7d: expiring });
+});
+
+app.get('/api/admin/users', requireAuth, adminOnly, (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const rows = db.all('SELECT * FROM users ORDER BY id');
+  const list = rows.map(userRowPublic).filter((u) => !q || u.username.toLowerCase().includes(q) || (u.nickname || '').toLowerCase().includes(q));
+  res.json(list);
+});
+
+app.post('/api/admin/users', requireAuth, adminOnly, (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !/^[\w.@-]{2,32}$/.test(username)) return res.status(400).json({ error: '用户名不合法' });
   if (!password || password.length < 8) return res.status(400).json({ error: '密码至少 8 位' });
   if (db.get('SELECT id FROM users WHERE username = ?', username)) return res.status(409).json({ error: '用户名已存在' });
-  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, created_at) VALUES (?,?,0,?,?,?,?)',
-    username, hashPassword(password), 'free', PLANS.free.hosts, PLANS.free.devices, now());
-  res.json({ ok: true });
+  const free = planById('free') || { max_hosts: 5, max_devices: 2 };
+  db.run('INSERT INTO users (username, pwd_hash, is_admin, plan, max_hosts, max_devices, plan_source, created_at) VALUES (?,?,0,?,?,?,?,?)',
+    username, hashPassword(password), 'free', free.max_hosts, free.max_devices, 'manual', now());
+  res.json({ ok: true, user: userRowPublic(db.get('SELECT * FROM users WHERE username = ?', username)) });
 });
 
-app.patch('/api/users/:id', requireAuth, (req, res) => {
-  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可操作' });
+app.get('/api/admin/users/:id', requireAuth, adminOnly, (req, res) => {
+  const id = Number(req.params.id);
+  const u = db.get('SELECT * FROM users WHERE id = ?', id);
+  if (!u) return res.status(404).json({ error: '用户不存在' });
+  const { payload, row } = readSyncPayload(id);
+  const hosts = (payload && Array.isArray(payload.hosts) ? payload.hosts : []).map(hostMeta).filter(Boolean);
+  const snippets = snippetMeta(payload);
+  const stored = payload && Array.isArray(payload.snippets) ? payload.snippets : [];
+  const usage = {
+    hosts: row ? Number(row.hosts_count) || hosts.length : hosts.length,
+    packs: row ? Number(row.packs_count) || snippets.length : snippets.length,
+    snippets: row ? Number(row.snippets_count) || snippets.reduce((n, p) => n + p.commands.length, 0) : snippets.reduce((n, p) => n + p.commands.length, 0),
+    devices: deviceListFor(id).length,
+    lastSyncAt: row ? row.updated_at : null
+  };
+  res.json({
+    user: userRowPublic(u),
+    plan: planPublic(planForUser(u)),
+    usage, devices: deviceListFor(id), hosts, snippets,
+    redemptions: db.all('SELECT * FROM redeem_logs WHERE user_id = ? ORDER BY id DESC LIMIT 20', id),
+    syncUpdatedAt: row ? row.updated_at : null,
+    hasSync: !!row
+  });
+});
+
+app.patch('/api/admin/users/:id', requireAuth, adminOnly, (req, res) => {
   const id = Number(req.params.id);
   const u = db.get('SELECT * FROM users WHERE id = ?', id);
   if (!u) return res.status(404).json({ error: '用户不存在' });
@@ -345,26 +538,130 @@ app.patch('/api/users/:id', requireAuth, (req, res) => {
   let plan = u.plan;
   let maxHosts = u.max_hosts;
   let maxDevices = u.max_devices;
-  if (b.plan && PLANS[b.plan]) {
-    plan = b.plan; maxHosts = PLANS[b.plan].hosts; maxDevices = PLANS[b.plan].devices;
+  let planExpiresAt = u.plan_expires_at || null;
+  let planSource = u.plan_source || 'manual';
+  if (b.plan !== undefined) {
+    if (b.plan === 'custom') {
+      plan = 'custom'; planSource = 'manual';
+      maxHosts = Math.max(1, Math.min(500, Number(b.maxHosts || maxHosts) || 1));
+      maxDevices = Math.max(1, Math.min(20, Number(b.maxDevices || maxDevices) || 1));
+      planExpiresAt = b.planExpiresAt === undefined ? planExpiresAt : (b.planExpiresAt || null);
+    } else {
+      const target = planById(b.plan);
+      if (!target) return res.status(400).json({ error: '套餐不存在' });
+      plan = target.id; maxHosts = target.max_hosts; maxDevices = target.max_devices; planSource = 'manual';
+      if (target.id === 'free') planExpiresAt = null;
+      else {
+        const days = Math.max(0, Math.min(3650, Number(b.days) || 0));
+        planExpiresAt = b.planExpiresAt !== undefined ? (b.planExpiresAt || null) : (days > 0 ? new Date(Date.now() + days * 864e5).toISOString() : null);
+      }
+    }
+  } else if (b.extendDays) {
+    const days = Math.max(1, Math.min(3650, Number(b.extendDays) || 1));
+    const base = planExpiresAt && Date.parse(planExpiresAt) > Date.now() ? Date.parse(planExpiresAt) : Date.now();
+    planExpiresAt = new Date(base + days * 864e5).toISOString();
   }
-  if (b.plan === 'custom') plan = 'custom';
-  if (b.maxHosts != null) maxHosts = Math.max(1, Math.min(500, Number(b.maxHosts) || 1));
-  if (b.maxDevices != null) maxDevices = Math.max(1, Math.min(20, Number(b.maxDevices) || 1));
-  const disabled = b.disabled == null ? u.disabled : (b.disabled ? 1 : 0);
-  const expiresAt = b.expiresAt === undefined ? u.expires_at : (b.expiresAt || null);
-  db.run('UPDATE users SET plan=?, max_hosts=?, max_devices=?, disabled=?, expires_at=? WHERE id=?',
-    plan, maxHosts, maxDevices, disabled, expiresAt, id);
+  if (b.planExpiresAt !== undefined && b.plan === undefined) planExpiresAt = b.planExpiresAt || null;
+  const disabled = b.disabled === undefined ? u.disabled : (b.disabled ? 1 : 0);
+  const nickname = b.nickname === undefined ? (u.nickname || '') : String(b.nickname).slice(0, 60);
+  const email = b.email === undefined ? (u.email || '') : String(b.email).slice(0, 120);
+  db.run('UPDATE users SET plan=?, max_hosts=?, max_devices=?, plan_expires_at=?, plan_source=?, disabled=?, nickname=?, email=? WHERE id=?',
+    plan, maxHosts, maxDevices, planExpiresAt, planSource, disabled, nickname, email, id);
   if (disabled) db.run('DELETE FROM auth_sessions WHERE user_id = ?', id);
+  res.json({ ok: true, user: userRowPublic(db.get('SELECT * FROM users WHERE id = ?', id)) });
+});
+
+app.delete('/api/admin/users/:uid/devices/:deviceId', requireAuth, adminOnly, (req, res) => {
+  const uid = Number(req.params.uid);
+  const did = String(req.params.deviceId || '');
+  db.run('DELETE FROM auth_sessions WHERE user_id = ? AND device_id = ?', uid, did);
+  db.run('DELETE FROM devices WHERE user_id = ? AND id = ?', uid, did);
+  for (const c of wsClients) if (c.userId === uid && c.deviceId === did) { try { c.ws.close(4001, 'device removed'); } catch {} }
+  broadcast(uid, 'device.removed', { id: did });
   res.json({ ok: true });
 });
 
-app.post('/api/users/:id/password', requireAuth, (req, res) => {
-  if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可操作' });
+app.post('/api/admin/users/:id/password', requireAuth, adminOnly, (req, res) => {
+  const id = Number(req.params.id);
   const password = String((req.body || {}).password || '');
   if (password.length < 8) return res.status(400).json({ error: '密码至少 8 位' });
-  db.run('UPDATE users SET pwd_hash = ? WHERE id = ?', hashPassword(password), Number(req.params.id));
-  db.run('DELETE FROM auth_sessions WHERE user_id = ?', Number(req.params.id));
+  const u = db.get('SELECT id FROM users WHERE id = ?', id);
+  if (!u) return res.status(404).json({ error: '用户不存在' });
+  db.run('UPDATE users SET pwd_hash = ? WHERE id = ?', hashPassword(password), id);
+  db.run('DELETE FROM auth_sessions WHERE user_id = ?', id);
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/plans', requireAuth, adminOnly, (req, res) => {
+  res.json(db.all('SELECT * FROM plans ORDER BY sort, id').map(planPublic));
+});
+
+app.post('/api/admin/plans', requireAuth, adminOnly, (req, res) => {
+  const b = req.body || {};
+  const id = String(b.id || '').trim().toLowerCase();
+  if (!/^[a-z0-9_-]{2,24}$/.test(id)) return res.status(400).json({ error: '套餐标识需 2-24 位小写字母、数字、_ 或 -' });
+  if (db.get('SELECT id FROM plans WHERE id = ?', id)) return res.status(409).json({ error: '套餐标识已存在' });
+  if (!b.name || !String(b.name).trim()) return res.status(400).json({ error: '请填写套餐名称' });
+  const days = Math.max(0, Math.min(3650, Number(b.days) || 0));
+  const maxHosts = Math.max(1, Math.min(500, Number(b.maxHosts) || 5));
+  const maxDevices = Math.max(1, Math.min(20, Number(b.maxDevices) || 2));
+  db.run('INSERT INTO plans (id,name,description,days,max_hosts,max_devices,price_cents,features,active,sort,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    id, String(b.name).trim(), String(b.description || '').slice(0, 200), days, maxHosts, maxDevices,
+    Math.max(0, Number(b.priceCents) || 0), String(b.features || '').slice(0, 200), b.active === false ? 0 : 1,
+    Number(b.sort) || 0, now(), now());
+  res.json({ ok: true, plan: planPublic(db.get('SELECT * FROM plans WHERE id = ?', id)) });
+});
+
+app.patch('/api/admin/plans/:id', requireAuth, adminOnly, (req, res) => {
+  const id = String(req.params.id);
+  const p = db.get('SELECT * FROM plans WHERE id = ?', id);
+  if (!p) return res.status(404).json({ error: '套餐不存在' });
+  const b = req.body || {};
+  if (id === 'free' && b.active === false) return res.status(400).json({ error: '免费套餐必须保持上架' });
+  const name = b.name === undefined ? p.name : String(b.name).trim();
+  if (!name) return res.status(400).json({ error: '套餐名称不能为空' });
+  const days = b.days === undefined ? p.days : Math.max(0, Math.min(3650, Number(b.days) || 0));
+  const maxHosts = b.maxHosts === undefined ? p.max_hosts : Math.max(1, Math.min(500, Number(b.maxHosts) || 1));
+  const maxDevices = b.maxDevices === undefined ? p.max_devices : Math.max(1, Math.min(20, Number(b.maxDevices) || 1));
+  const priceCents = b.priceCents === undefined ? p.price_cents : Math.max(0, Number(b.priceCents) || 0);
+  const active = b.active === undefined ? p.active : (b.active ? 1 : 0);
+  const sort = b.sort === undefined ? p.sort : Number(b.sort) || 0;
+  db.run('UPDATE plans SET name=?, description=?, days=?, max_hosts=?, max_devices=?, price_cents=?, features=?, active=?, sort=?, updated_at=? WHERE id=?',
+    name, b.description === undefined ? p.description : String(b.description || '').slice(0, 200), days, maxHosts, maxDevices,
+    priceCents, b.features === undefined ? p.features : String(b.features || '').slice(0, 200), active, sort, now(), id);
+  res.json({ ok: true, plan: planPublic(db.get('SELECT * FROM plans WHERE id = ?', id)) });
+});
+
+app.get('/api/admin/codes', requireAuth, adminOnly, (req, res) => {
+  const rows = db.all('SELECT c.*, p.name AS plan_name FROM redeem_codes c LEFT JOIN plans p ON p.id = c.plan_id ORDER BY c.created_at DESC, c.code DESC LIMIT 500');
+  res.json(rows);
+});
+
+app.post('/api/admin/codes', requireAuth, adminOnly, (req, res) => {
+  const b = req.body || {};
+  const plan = planById(String(b.planId || ''));
+  if (!plan || !plan.active) return res.status(400).json({ error: '请选择有效套餐' });
+  if (plan.id === 'free') return res.status(400).json({ error: '免费套餐不需要兑换码' });
+  const count = Math.max(1, Math.min(200, Number(b.count) || 1));
+  const maxUses = Math.max(1, Math.min(100, Number(b.maxUses) || 1));
+  const days = Math.max(1, Math.min(3650, Number(b.days) || Number(plan.days) || 30));
+  const validDays = Math.max(1, Math.min(3650, Number(b.validDays) || 365));
+  const note = String(b.note || '').slice(0, 80);
+  const expiresAt = new Date(Date.now() + validDays * 864e5).toISOString();
+  const batch = 'B' + Date.now().toString(36).toUpperCase() + randomInt(36 ** 3).toString(36).padStart(3, '0').toUpperCase();
+  const codes = [];
+  for (let i = 0; i < count; i++) {
+    let code;
+    do { code = makeRedeemCode(plan.id); } while (db.get('SELECT code FROM redeem_codes WHERE code = ?', code));
+    db.run('INSERT INTO redeem_codes (code,plan_id,days,max_uses,used,batch,note,expires_at,created_by,created_at) VALUES (?,?,?,?,0,?,?,?,?,?)',
+      code, plan.id, days, maxUses, batch, note, expiresAt, req.user.id, now());
+    codes.push(code);
+  }
+  res.json({ ok: true, codes, batch, expiresAt, plan: planPublic(plan), days, maxUses });
+});
+
+app.delete('/api/admin/codes/:code', requireAuth, adminOnly, (req, res) => {
+  db.run('UPDATE redeem_codes SET revoked = 1 WHERE code = ?', String(req.params.code).toUpperCase());
   res.json({ ok: true });
 });
 
@@ -416,188 +713,6 @@ app.put('/api/prefs', requireAuth, (req, res) => {
   res.json(merged);
 });
 
-/* ---------------------------- 主机 ---------------------------- */
-app.get('/api/hosts', requireAuth, (req, res) => {
-  res.json(db.all('SELECT * FROM hosts WHERE user_id = ? ORDER BY sort, id', req.user.id).map(hostPublic));
-});
-
-app.post('/api/hosts', requireAuth, (req, res) => {
-  const b = req.body || {};
-  const err = validateHost(b);
-  if (err) return res.status(400).json({ error: err });
-  const usedHosts = db.get('SELECT COUNT(*) AS c FROM hosts WHERE user_id = ?', req.user.id).c;
-  if (!req.user.isAdmin && usedHosts >= (req.user.maxHosts || 5)) {
-    return res.status(403).json({ error: `主机数量已达上限（${req.user.maxHosts || 5} 台），升级套餐或删除旧主机` });
-  }
-  const authType = ['password', 'key', 'agent'].includes(b.authType) ? b.authType : 'password';
-  const secret = authType === 'password' ? (b.password || '') : (b.privateKey || '');
-  const row = db.run(
-    `INSERT INTO hosts (user_id,name,host,port,username,auth_type,secret_enc,passphrase_enc,group_name,color,note,persistent,created_at,updated_at,sort)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    req.user.id, String(b.name).trim(), String(b.host).trim(), Number(b.port) || 22, String(b.username).trim(),
-    authType, encrypt(secret, key), encrypt(b.passphrase || '', key),
-    String(b.group || '默认'), String(b.color || '#3ddc97'), String(b.note || ''), b.persistent === false ? 0 : 1,
-    now(), now(), Number(b.sort || 0)
-  );
-  const host = db.get('SELECT * FROM hosts WHERE id = ?', Number(row.lastInsertRowid));
-  broadcast(req.user.id, 'host.created', { host: hostPublic(host) });
-  res.json(hostPublic(host));
-});
-
-app.put('/api/hosts/:id', requireAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const cur = db.get('SELECT * FROM hosts WHERE id = ? AND user_id = ?', id, req.user.id);
-  if (!cur) return res.status(404).json({ error: '主机不存在' });
-  const b = req.body || {};
-  const err = validateHost(b);
-  if (err) return res.status(400).json({ error: err });
-  const usedHosts = db.get('SELECT COUNT(*) AS c FROM hosts WHERE user_id = ?', req.user.id).c;
-  if (!req.user.isAdmin && usedHosts >= (req.user.maxHosts || 5)) {
-    return res.status(403).json({ error: `主机数量已达上限（${req.user.maxHosts || 5} 台），升级套餐或删除旧主机` });
-  }
-  const authType = ['password', 'key', 'agent'].includes(b.authType) ? b.authType : cur.auth_type;
-  let secretEnc = cur.secret_enc;
-  if (authType === 'password' && b.password !== undefined) secretEnc = encrypt(b.password || '', key);
-  if (authType === 'key' && b.privateKey !== undefined) secretEnc = encrypt(b.privateKey || '', key);
-  if (authType === 'agent') secretEnc = null;
-  const passEnc = b.passphrase !== undefined ? encrypt(b.passphrase || '', key) : cur.passphrase_enc;
-  db.run(
-    `UPDATE hosts SET name=?, host=?, port=?, username=?, auth_type=?, secret_enc=?, passphrase_enc=?,
-     group_name=?, color=?, note=?, persistent=?, updated_at=? WHERE id=?`,
-    String(b.name).trim(), String(b.host).trim(), Number(b.port) || 22, String(b.username).trim(),
-    authType, secretEnc, passEnc, String(b.group || '默认'), String(b.color || '#3ddc97'),
-    String(b.note || ''), b.persistent === false ? 0 : 1, now(), id
-  );
-  const host = db.get('SELECT * FROM hosts WHERE id = ?', id);
-  broadcast(req.user.id, 'host.updated', { host: hostPublic(host) });
-  res.json(hostPublic(host));
-});
-
-app.delete('/api/hosts/:id', requireAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const row = db.get('SELECT * FROM hosts WHERE id = ? AND user_id = ?', id, req.user.id);
-  if (!row) return res.status(404).json({ error: '主机不存在' });
-  db.run('DELETE FROM hosts WHERE id = ?', id);
-  ssh.drop(req.user.id, id);
-  broadcast(req.user.id, 'host.deleted', { id });
-  res.json({ ok: true });
-});
-
-app.post('/api/hosts/:id/test', requireAuth, async (req, res) => {
-  const id = Number(req.params.id);
-  const host = db.get('SELECT * FROM hosts WHERE id = ? AND user_id = ?', id, req.user.id);
-  if (!host) return res.status(404).json({ error: '主机不存在' });
-  const t0 = Date.now();
-  try {
-    const client = await ssh.connect(host, { onFingerprint: (fp) => persistFingerprint(req.user.id, id, fp), readyTimeout: 12000 });
-    const ms = Date.now() - t0;
-    client.end();
-    db.run('UPDATE hosts SET last_used = ? WHERE id = ?', now(), id);
-    res.json({ ok: true, latency: ms, fingerprint: db.get('SELECT fingerprint FROM hosts WHERE id=?', id).fingerprint });
-  } catch (err) {
-    res.status(400).json({ error: err.message || '连接失败', latency: Date.now() - t0 });
-  }
-});
-
-app.post('/api/hosts/:id/fingerprint', requireAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const fp = String((req.body || {}).fingerprint || '');
-  const row = db.get('SELECT * FROM hosts WHERE id = ? AND user_id = ?', id, req.user.id);
-  if (!row) return res.status(404).json({ error: '主机不存在' });
-  db.run('UPDATE hosts SET fingerprint = ?, updated_at = ? WHERE id = ?', fp || null, now(), id);
-  broadcast(req.user.id, 'host.updated', { host: hostPublic(db.get('SELECT * FROM hosts WHERE id = ?', id)) });
-  res.json({ ok: true });
-});
-
-function validateHost(b) {
-  if (!b || !String(b.name || '').trim()) return '请填写主机名称';
-  if (!String(b.host || '').trim()) return '请填写主机地址';
-  if (!/^[^\s]+$/.test(String(b.host).trim())) return '主机地址格式不正确';
-  const port = Number(b.port || 22);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return '端口需在 1-65535 之间';
-  if (!String(b.username || '').trim()) return '请填写用户名';
-  return null;
-}
-
-/* -------------------- 导入 ~/.ssh/config 文本 -------------------- */
-app.post('/api/hosts/import', requireAuth, (req, res) => {
-  const text = String((req.body || {}).config || '');
-  if (!text.trim()) return res.status(400).json({ error: '请粘贴 ssh config 内容' });
-  const parsed = parseSSHConfig(text);
-  if (!parsed.length) return res.status(400).json({ error: '未解析到有效的 Host 配置' });
-  let added = 0;
-  for (const h of parsed) {
-    const exists = db.get('SELECT id FROM hosts WHERE user_id = ? AND host = ? AND username = ? AND port = ?',
-      req.user.id, h.host, h.username, h.port);
-    if (exists) continue;
-    const id = Number(db.run(
-      `INSERT INTO hosts (user_id,name,host,port,username,auth_type,secret_enc,group_name,color,note,persistent,created_at,updated_at,sort)
-       VALUES (?,?,?,?,?,'agent',NULL,'导入',?,?,1,?,?,0)`,
-      req.user.id, h.name, h.host, h.port, h.username, h.note || '', now(), now()
-    ).lastInsertRowid);
-    added += 1;
-    broadcast(req.user.id, 'host.created', { host: hostPublic(db.get('SELECT * FROM hosts WHERE id = ?', id)) });
-  }
-  res.json({ ok: true, added, total: parsed.length, needAuth: true });
-});
-
-function parseSSHConfig(text) {
-  const lines = text.split(/\r?\n/);
-  const hosts = [];
-  let cur = null;
-  const flush = () => { if (cur && cur.host) hosts.push(cur); cur = null; };
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const m = line.match(/^(\S+)\s*(?:[=\s]\s*)(.*)$/);
-    if (!m) continue;
-    const k = m[1].toLowerCase();
-    const v = m[2].replace(/"/g, '').trim();
-    if (k === 'host') {
-      flush();
-      const patterns = v.split(/\s+/).filter((p) => !p.includes('*') && !p.includes('?'));
-      if (patterns.length) cur = { name: patterns[0], host: '', port: 22, username: '', note: '' };
-    } else if (cur) {
-      if (k === 'hostname') cur.host = v.split(/\s+/)[0];
-      else if (k === 'user') cur.username = v.split(/\s+/)[0];
-      else if (k === 'port') cur.port = Number(v) || 22;
-      else if (k === 'identityfile') cur.note = 'IdentityFile: ' + v;
-    }
-  }
-  flush();
-  return hosts.map((h) => ({
-    name: h.name,
-    host: h.host || h.name,
-    port: h.port,
-    username: h.username || 'root',
-    note: h.note,
-  }));
-}
-
-/* ---------------------------- 历史 / 传输 / 设备 ---------------------------- */
-app.get('/api/history', requireAuth, (req, res) => {
-  const limit = Math.min(Number(req.query.limit || 200), 1000);
-  const q = String(req.query.q || '').trim();
-  const rows = q
-    ? db.all('SELECT * FROM history WHERE user_id = ? AND command LIKE ? ORDER BY id DESC LIMIT ?', req.user.id, `%${q}%`, limit)
-    : db.all('SELECT * FROM history WHERE user_id = ? ORDER BY id DESC LIMIT ?', req.user.id, limit);
-  res.json(rows);
-});
-app.delete('/api/history', requireAuth, (req, res) => {
-  db.run('DELETE FROM history WHERE user_id = ?', req.user.id);
-  broadcast(req.user.id, 'history.cleared', {});
-  res.json({ ok: true });
-});
-
-app.get('/api/transfers', requireAuth, (req, res) => {
-  res.json(db.all('SELECT * FROM transfers WHERE user_id = ? ORDER BY id DESC LIMIT 300', req.user.id));
-});
-app.delete('/api/transfers', requireAuth, (req, res) => {
-  db.run('DELETE FROM transfers WHERE user_id = ? AND status <> ?', req.user.id, 'running');
-  broadcast(req.user.id, 'transfers.cleared', {});
-  res.json({ ok: true });
-});
-
 /* 客户端账号设备：按登录令牌的 device_id 聚合，HTTP 客户端也能看到设备列表 */
 app.get('/api/account/devices', requireAuth, (req, res) => {
   const current = String(req.query.device || '');
@@ -610,7 +725,7 @@ app.get('/api/account/devices', requireAuth, (req, res) => {
       const ua = String(r.ua || '');
       const platform = ua.replace(/^client:/, '') || 'unknown';
       const name = /android/i.test(platform) ? '安卓设备' : /win/i.test(platform) ? 'Windows 客户端' : /mac/i.test(platform) ? 'macOS 客户端' : /ios/i.test(platform) ? 'iPhone' : '未命名设备';
-      map.set(r.device_id, { id: r.device_id, name, platform, lastSeen: r.last_seen, createdAt: r.created_at, ip: r.ip, online: 0, current: r.device_id === current });
+      map.set(r.device_id, { id: r.device_id, name, platform, lastSeen: r.last_seen, createdAt: r.created_at, ip: r.ip, online: onlineDeviceIds(req.user.id).has(r.device_id) ? 1 : 0, current: r.device_id === current });
     }
   }
   res.json([...map.values()]);
@@ -654,264 +769,30 @@ app.put('/api/sync', requireAuth, (req, res) => {
   if (typeof blob !== 'string' || blob.length > 8 * 1024 * 1024) {
     return res.status(400).json({ error: '同步数据为空或超过 8MB' });
   }
+  let payload;
+  try { payload = JSON.parse(blob); } catch { return res.status(400).json({ error: '同步数据格式不正确' }); }
+  const hosts = Array.isArray(payload.hosts) ? payload.hosts : [];
+  const packs = Array.isArray(payload.snippets) ? payload.snippets : [];
+  const snippetCount = packs.reduce((n, p) => n + (Array.isArray(p.commands) ? p.commands.length : 0), 0);
+  const prevStats = syncStats(req.user.id);
   const row = db.get('SELECT * FROM sync_blobs WHERE user_id = ?', req.user.id);
   if (row && baseUpdatedAt && row.updated_at !== baseUpdatedAt) {
     return res.status(409).json({ error: '版本冲突', updatedAt: row.updated_at, blob: decrypt(row.data, key) });
   }
+  const limit = planLimits(db.get('SELECT * FROM users WHERE id = ?', req.user.id));
+  if (!req.user.isAdmin && hosts.length > limit.maxHosts && hosts.length > prevStats.hosts) {
+    return res.status(403).json({ error: `当前套餐最多保存 ${limit.maxHosts} 台主机，请升级套餐或删除旧主机` });
+  }
   const stamp = now();
-  db.run(`INSERT INTO sync_blobs (user_id, data, updated_at) VALUES (?,?,?)
-          ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-    req.user.id, encrypt(blob, key), stamp);
-  res.json({ ok: true, updatedAt: stamp });
-});
-
-/* ---------------------------- 备份导出/导入 ---------------------------- */
-app.get('/api/export', requireAuth, (req, res) => {
-  const withSecret = String(req.query.secrets || '') === '1';
-  const hosts = db.all('SELECT * FROM hosts WHERE user_id = ?', req.user.id).map((h) => ({
-    name: h.name, host: h.host, port: h.port, username: h.username, authType: h.auth_type,
-    password: withSecret ? decrypt(h.secret_enc, key) : undefined,
-    privateKey: withSecret && h.auth_type === 'key' ? decrypt(h.secret_enc, key) : undefined,
-    passphrase: withSecret ? decrypt(h.passphrase_enc, key) : undefined,
-    group: h.group_name, color: h.color, note: h.note, persistent: !!h.persistent,
-  }));
-  res.setHeader('Content-Disposition', `attachment; filename="webssh-hosts-${new Date().toISOString().slice(0, 10)}.json"`);
-  res.json({ version: 1, exportedAt: now(), secrets: withSecret, hosts });
-});
-
-app.post('/api/import', requireAuth, (req, res) => {
-  const data = req.body || {};
-  const list = Array.isArray(data.hosts) ? data.hosts : [];
-  if (!list.length) return res.status(400).json({ error: '文件中没有主机数据' });
-  let added = 0;
-  for (const h of list) {
-    if (!h || !h.host || !h.name) continue;
-    const id = Number(db.run(
-      `INSERT INTO hosts (user_id,name,host,port,username,auth_type,secret_enc,passphrase_enc,group_name,color,note,persistent,created_at,updated_at,sort)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
-      req.user.id, h.name, h.host, Number(h.port) || 22, h.username || 'root',
-      ['password', 'key', 'agent'].includes(h.authType) ? h.authType : 'password',
-      encrypt(h.password || h.privateKey || '', key), encrypt(h.passphrase || '', key),
-      h.group || '默认', h.color || '#3ddc97', h.note || '', h.persistent === false ? 0 : 1, now(), now()
-    ).lastInsertRowid);
-    added += 1;
-    broadcast(req.user.id, 'host.created', { host: hostPublic(db.get('SELECT * FROM hosts WHERE id = ?', id)) });
-  }
-  res.json({ ok: true, added });
+  db.run(`INSERT INTO sync_blobs (user_id, data, hosts_count, snippets_count, packs_count, updated_at) VALUES (?,?,?,?,?,?)
+          ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, hosts_count = excluded.hosts_count,
+          snippets_count = excluded.snippets_count, packs_count = excluded.packs_count, updated_at = excluded.updated_at`,
+    req.user.id, encrypt(blob, key), hosts.length, snippetCount, packs.length, stamp);
+  res.json({ ok: true, updatedAt: stamp, usage: { hosts: hosts.length, snippets: snippetCount, packs: packs.length } });
 });
 
 /* ------------------------------------------------------------------ */
-/* SFTP                                                               */
-/* ------------------------------------------------------------------ */
-
-const posix = path.posix;
-function safePath(p) {
-  const s = String(p || '/');
-  if (!s.startsWith('/')) return '/' + s;
-  return s.replace(/\/+/g, '/');
-}
-
-function sftpGuard(req, res, next) {
-  const hostId = Number(req.query.hostId || (req.body && req.body.hostId));
-  if (!hostId) return res.status(400).json({ error: '缺少 hostId' });
-  req.hostId = hostId;
-  next();
-}
-
-function hostNameOf(userId, hostId) {
-  const h = db.get('SELECT name FROM hosts WHERE id = ? AND user_id = ?', hostId, userId);
-  return h ? h.name : 'unknown';
-}
-
-app.get('/api/sftp/list', requireAuth, sftpGuard, async (req, res) => {
-  const target = safePath(req.query.path);
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, req.hostId, (fp) => persistFingerprint(req.user.id, req.hostId, fp));
-    const entries = await new Promise((resolve, reject) => {
-      sftp.readdir(target, (err, list) => (err ? reject(err) : resolve(list)));
-    });
-    const items = entries.map((e) => ({
-      name: e.filename,
-      path: posix.join(target, e.filename),
-      type: e.longname.startsWith('d') ? 'dir' : (e.longname.startsWith('l') ? 'link' : 'file'),
-      size: e.attrs.size,
-      mtime: e.attrs.mtime * 1000,
-      mode: e.attrs.mode,
-      uid: e.attrs.uid, gid: e.attrs.gid,
-    })).sort((a, b) => (a.type === 'dir' ? -1 : 0) - (b.type === 'dir' ? -1 : 0) || a.name.localeCompare(b.name));
-    let stat = null;
-    try {
-      stat = await new Promise((resolve) => sftp.stat(target, (err, s) => resolve(err ? null : s)));
-    } catch {}
-    res.json({ path: target, entries: items, stat: stat ? { size: stat.size, mode: stat.mode, mtime: stat.mtime * 1000 } : null });
-  } catch (err) {
-    res.status(400).json({ error: describeError(err) });
-  }
-});
-
-app.post('/api/sftp/mkdir', requireAuth, async (req, res) => {
-  const hostId = Number(req.body.hostId);
-  const p = safePath(req.body.path);
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, hostId, (fp) => persistFingerprint(req.user.id, hostId, fp));
-    await new Promise((resolve, reject) => sftp.mkdir(p, (err) => (err ? reject(err) : resolve())));
-    res.json({ ok: true });
-  } catch (err) { res.status(400).json({ error: describeError(err) }); }
-});
-
-app.post('/api/sftp/rename', requireAuth, async (req, res) => {
-  const { hostId, from, to } = req.body;
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, Number(hostId), (fp) => persistFingerprint(req.user.id, Number(hostId), fp));
-    await new Promise((resolve, reject) => sftp.rename(safePath(from), safePath(to), (err) => (err ? reject(err) : resolve())));
-    res.json({ ok: true });
-  } catch (err) { res.status(400).json({ error: describeError(err) }); }
-});
-
-app.post('/api/sftp/remove', requireAuth, async (req, res) => {
-  const { hostId, path: p, isDir } = req.body;
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, Number(hostId), (fp) => persistFingerprint(req.user.id, Number(hostId), fp));
-    const full = safePath(p);
-    const removeOne = (target) => new Promise((resolve, reject) => {
-      (isDir ? sftp.rmdir(target, cb) : sftp.unlink(target, cb));
-      function cb(err) { err ? reject(err) : resolve(); }
-    });
-    await removeOne(full);
-    res.json({ ok: true });
-  } catch (err) { res.status(400).json({ error: describeError(err) }); }
-});
-
-app.post('/api/sftp/chmod', requireAuth, async (req, res) => {
-  const { hostId, path: p, mode } = req.body;
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, Number(hostId), (fp) => persistFingerprint(req.user.id, Number(hostId), fp));
-    await new Promise((resolve, reject) => sftp.chmod(safePath(p), parseInt(mode, 8), (err) => (err ? reject(err) : resolve())));
-    res.json({ ok: true });
-  } catch (err) { res.status(400).json({ error: describeError(err) }); }
-});
-
-app.get('/api/sftp/read', requireAuth, sftpGuard, async (req, res) => {
-  const limit = Math.min(Number(req.query.max || 2 * 1024 * 1024), 8 * 1024 * 1024);
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, req.hostId, (fp) => persistFingerprint(req.user.id, req.hostId, fp));
-    const p = safePath(req.query.path);
-    const pre = await new Promise((resolve) => sftp.stat(p, (err, s2) => resolve(err ? null : s2)));
-    const end = pre ? Math.min(pre.size, limit) - 1 : limit - 1;
-    const buf = await new Promise((resolve, reject) => {
-      const chunks = [];
-      let total = 0;
-      if (end < 0) return resolve(Buffer.alloc(0));
-      const rs = sftp.createReadStream(p, { start: 0, end });
-      rs.on('data', (c) => { chunks.push(c); total += c.length; });
-      rs.on('end', () => resolve(Buffer.concat(chunks, total)));
-      rs.on('error', reject);
-    });
-    const stat = await new Promise((resolve) => sftp.stat(p, (err, s) => resolve(err ? null : s)));
-    const bin = buf.includes(0);
-    res.json({ path: p, text: bin ? null : buf.toString('utf8'), binary: bin, size: stat ? stat.size : buf.length, truncated: stat ? stat.size > buf.length : false });
-  } catch (err) { res.status(400).json({ error: describeError(err) }); }
-});
-
-app.put('/api/sftp/file', express.json({ limit: '16mb' }), requireAuth, async (req, res) => {
-  const { hostId, path: p, text } = req.body || {};
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, Number(hostId), (fp) => persistFingerprint(req.user.id, Number(hostId), fp));
-    await new Promise((resolve, reject) => {
-      const ws = sftp.createWriteStream(safePath(p));
-      ws.on('close', resolve); ws.on('error', reject);
-      ws.end(String(text ?? ''));
-    });
-    res.json({ ok: true });
-  } catch (err) { res.status(400).json({ error: describeError(err) }); }
-});
-
-app.put('/api/sftp/upload', requireAuth, sftpGuard, async (req, res) => {
-  const name = String(req.query.name || 'upload.bin');
-  const remote = safePath(posix.join(String(req.query.path || '/'), name));
-  const device = String(req.query.device || '').slice(0, 64);
-  const size = Number(req.headers['content-length'] || 0);
-  const id = Number(db.run(
-    `INSERT INTO transfers (user_id,host_id,host_name,direction,name,remote_path,size,status,device,started_at)
-     VALUES (?,?,?,?,?,?,?,'running',?,?)`,
-    req.user.id, req.hostId, hostNameOf(req.user.id, req.hostId), 'upload', name, remote, size, device, now()
-  ).lastInsertRowid);
-  broadcast(req.user.id, 'transfer.started', { transfer: transferRow(id) });
-
-  let received = 0;
-  const finish = (status, error) => {
-    db.run('UPDATE transfers SET status=?, error=?, size=?, finished_at=? WHERE id=?', status, error || null, received || size, now(), id);
-    broadcast(req.user.id, 'transfer.finished', { transfer: transferRow(id) });
-  };
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, req.hostId, (fp) => persistFingerprint(req.user.id, req.hostId, fp));
-    await new Promise((resolve, reject) => {
-      const ws = sftp.createWriteStream(remote, { flags: 'w' });
-      let done = false;
-      const ok = () => { if (!done) { done = true; resolve(); } };
-      const bad = (e) => { if (!done) { done = true; reject(e); } };
-      ws.on('close', ok);
-      ws.on('error', bad);
-      req.on('data', (c) => { received += c.length; });
-      req.on('error', bad);
-      req.pipe(ws);
-      req.resume();
-    });
-    finish('done');
-    res.json({ ok: true, path: remote, size: received });
-  } catch (err) {
-    finish('failed', describeError(err));
-    res.status(400).json({ error: errorOf(err) });
-  }
-});
-
-app.get('/api/sftp/download', requireAuth, sftpGuard, async (req, res) => {
-  const remote = safePath(req.query.path);
-  const name = posix.basename(remote);
-  const device = String(req.query.device || '').slice(0, 64);
-  let size = 0; let id = null;
-  try {
-    const sftp = await ssh.sftpOf(req.user.id, req.hostId, (fp) => persistFingerprint(req.user.id, req.hostId, fp));
-    const st = await new Promise((resolve, reject) => sftp.stat(remote, (err, s) => (err ? reject(err) : resolve(s))));
-    size = st.size;
-    id = Number(db.run(
-      `INSERT INTO transfers (user_id,host_id,host_name,direction,name,remote_path,size,status,device,started_at)
-       VALUES (?,?,?,?,?,?,?,'running',?,?)`,
-      req.user.id, req.hostId, hostNameOf(req.user.id, req.hostId), 'download', name, remote, size, device, now()
-    ).lastInsertRowid);
-    broadcast(req.user.id, 'transfer.started', { transfer: transferRow(id) });
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}`);
-    if (size) res.setHeader('Content-Length', size);
-    const rs = sftp.createReadStream(remote);
-    let sent = 0;
-    rs.on('data', (c) => { sent += c.length; });
-    rs.on('error', (err) => {
-      if (!res.headersSent) res.status(400).json({ error: describeError(err) });
-      else res.destroy(err);
-      db.run('UPDATE transfers SET status=?, error=?, finished_at=? WHERE id=?', 'failed', describeError(err), now(), id);
-      broadcast(req.user.id, 'transfer.finished', { transfer: transferRow(id) });
-    });
-    rs.pipe(res);
-    res.on('close', () => {
-      const okDone = sent >= size;
-      db.run('UPDATE transfers SET status=?, size=?, finished_at=? WHERE id=?', okDone ? 'done' : 'failed', sent, now(), id);
-      broadcast(req.user.id, 'transfer.finished', { transfer: transferRow(id) });
-    });
-  } catch (err) {
-    const msg = errorOf(err);
-    if (id) db.run('UPDATE transfers SET status=?,error=?,finished_at=? WHERE id=?', 'failed', msg, now(), id);
-    if (!res.headersSent) res.status(400).json({ error: msg }); else res.destroy();
-  }
-});
-
-function transferRow(id) {
-  return db.get('SELECT * FROM transfers WHERE id = ?', id);
-}
-function errorOf(err) { return (err && (err.message || describeError(err))) || '操作失败'; }
-
-/* ------------------------------------------------------------------ */
-/* WebSocket：终端 + 实时同步                                          */
+/* WebSocket：设备在线状态与账号事件推送                               */
 /* ------------------------------------------------------------------ */
 
 const server = http.createServer(app);
@@ -933,133 +814,46 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-const termSessions = new Map(); // sid -> {client, stream, userId, hostId, hostName, device}
-
 wss.on('connection', (ws) => {
   const clientRec = { ws, userId: ws.userId, deviceId: '', deviceName: '' };
   wsClients.add(clientRec);
-  const termIds = new Set();
-
   const send = (obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
-  const fail = (sid, message) => send({ t: 'term.status', sid, status: 'error', message });
-
   send({ t: 'hello', userId: ws.userId, username: ws.username, serverTime: now() });
 
-  ws.on('message', async (buf) => {
+  const heartbeat = setInterval(() => { try { ws.ping(); } catch {} }, 30000);
+  ws.on('pong', () => {});
+
+  ws.on('message', (buf) => {
     let m;
     try { m = JSON.parse(buf.toString()); } catch { return; }
     if (m.t === 'ping') return send({ t: 'pong' });
-
     if (m.t === 'device') {
       clientRec.deviceId = String(m.id || '').slice(0, 64);
       clientRec.deviceName = String(m.name || '').slice(0, 64);
       if (!clientRec.deviceId) return;
-      upsertDevice(ws.userId, m, ws);
+      upsertDevice(ws.userId, m);
       broadcast(ws.userId, 'device.online', { id: clientRec.deviceId, name: clientRec.deviceName });
-      return;
     }
-
-    if (m.t === 'term.open') {
-      const sid = String(m.sid || randToken(8));
-      const hostId = Number(m.hostId);
-      termIds.add(sid);
-      send({ t: 'term.status', sid, status: 'connecting', message: '正在连接…' });
-      let host;
-      try {
-        host = db.get('SELECT * FROM hosts WHERE id = ? AND user_id = ?', hostId, ws.userId);
-        if (!host) throw new Error('主机不存在');
-        const opened = await ssh.openTerminal({
-          userId: ws.userId, hostId, cols: Number(m.cols) || 100, rows: Number(m.rows) || 30,
-          persistent: m.persistent !== false,
-          onFingerprint: (fp) => persistFingerprint(ws.userId, hostId, fp),
-        });
-        termSessions.set(sid, {
-          client: opened.client, stream: opened.stream, userId: ws.userId, hostId,
-          hostName: host.name, device: clientRec.deviceName || '未命名设备', persistent: opened.wantsTmux,
-        });
-        opened.stream.on('data', (data) => send({ t: 'term.data', sid, data: data.toString('utf8') }));
-        opened.stream.stderr && opened.stream.stderr.on('data', (data) => send({ t: 'term.data', sid, data: data.toString('utf8') }));
-        opened.stream.on('close', (code) => {
-          send({ t: 'term.exit', sid, code: code || 0 });
-          const s = termSessions.get(sid);
-          if (s) { try { s.client.end(); } catch {} }
-          termSessions.delete(sid);
-          ws.send(JSON.stringify({ t: 'sync', event: 'session.closed', payload: { sid, hostId }, at: now() }));
-        });
-        db.run('UPDATE hosts SET last_used = ? WHERE id = ?', now(), hostId);
-        const msg = opened.wantsTmux
-          ? '已连接（tmux 持久会话，可在其他设备继续）'
-          : '已连接';
-        send({ t: 'term.status', sid, status: 'connected', message: msg, hostId, hostName: host.name, persistent: opened.wantsTmux });
-        if (opened.wantsTmux) {
-          // 让多客户端共享时跟随最小尺寸
-          opened.client.exec(`tmux set-option -g aggressive-resize on 2>/dev/null; tmux display-message -p '#{session_name}'`, () => {});
-        }
-        broadcast(ws.userId, 'session.opened', {
-          sid, hostId, hostName: host.name, device: clientRec.deviceName || '未命名设备',
-          deviceId: clientRec.deviceId, persistent: opened.wantsTmux, at: now(),
-        });
-      } catch (err) {
-        const message = (err && err.message) || '连接失败';
-        fail(sid, message);
-      }
-      return;
-    }
-
-    if (m.t === 'term.input') {
-      const s = termSessions.get(m.sid);
-      if (s && s.stream && s.stream.writable) s.stream.write(String(m.data ?? ''));
-      return;
-    }
-
-    if (m.t === 'term.resize') {
-      const s = termSessions.get(m.sid);
-      if (s && s.stream && s.stream.setWindow) {
-        try { s.stream.setWindow(Number(m.rows) || 30, Number(m.cols) || 100, 0, 0); } catch {}
-      }
-      return;
-    }
-
-    if (m.t === 'term.close') {
-      const s = termSessions.get(m.sid);
-      if (s) { try { s.stream.close(); s.client.end(); } catch {} termSessions.delete(m.sid); }
-      termIds.delete(m.sid);
-      return;
-    }
-
-    if (m.t === 'history') {
-      const command = String(m.command || '').trim();
-      if (!command) return;
-      db.run('INSERT INTO history (user_id,host_id,host_name,command,cwd,device,created_at) VALUES (?,?,?,?,?,?,?)',
-        ws.userId, m.hostId || null, m.hostName || '', command.slice(0, 2000), String(m.cwd || '').slice(0, 300),
-        clientRec.deviceName || '', now());
-      broadcast(ws.userId, 'history.added', { command: command.slice(0, 200), hostId: m.hostId || null, at: now() });
-      return;
-    }
-
-    if (m.t === 'title') return;
   });
 
   ws.on('close', () => {
+    clearInterval(heartbeat);
     wsClients.delete(clientRec);
     if (clientRec.deviceId) broadcast(ws.userId, 'device.offline', { id: clientRec.deviceId, name: clientRec.deviceName });
-    for (const sid of termIds) {
-      const s = termSessions.get(sid);
-      if (s) { try { s.stream.close(); s.client.end(); } catch {} termSessions.delete(sid); }
-    }
   });
 });
 
-function upsertDevice(userId, m, ws) {
+function upsertDevice(userId, m) {
   const id = String(m.id || '').slice(0, 64);
   if (!id) return;
   const existing = db.get('SELECT * FROM devices WHERE id = ?', id);
+  const name = String(m.name || '').slice(0, 64);
+  const platform = String(m.platform || '').slice(0, 32);
   if (existing) {
-    db.run('UPDATE devices SET user_id = ?, name = ?, platform = ?, ua = ?, last_seen = ? WHERE id = ?',
-      userId, String(m.name || '').slice(0, 64), String(m.platform || '').slice(0, 32), ws.upgradeReq ? '' : '', now(), id);
+    db.run('UPDATE devices SET user_id = ?, name = ?, platform = ?, last_seen = ? WHERE id = ?', userId, name, platform, now(), id);
   } else {
     db.run('INSERT INTO devices (id,user_id,name,platform,ua,last_seen,created_at) VALUES (?,?,?,?,?,?,?)',
-      id, userId, String(m.name || '').slice(0, 64), String(m.platform || '').slice(0, 32), '', now(), now());
+      id, userId, name, platform, '', now(), now());
   }
 }
 
@@ -1067,10 +861,10 @@ function upsertDevice(userId, m, ws) {
 /* 启动                                                               */
 /* ------------------------------------------------------------------ */
 
-app.get(['/', '/login', '/app'], (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
+app.get(['/', '/login', '/app'], (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'admin.html')));
 app.use((req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: '接口不存在' });
-  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  res.sendFile(path.join(PUBLIC_DIR, 'admin.html'));
 });
 
 server.listen(PORT, HOST, () => {

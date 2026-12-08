@@ -2303,10 +2303,11 @@ function accountDisplayData() {
   const a = cfg.account || {};
   const u = a.user || {};
   const username = String(u.username || cfg.username || '');
-  const plan = u.plan || 'pro';
+  const plan = u.plan || 'free';
+  const planName = u.planName || accountPlanLabel(plan);
   const isAdmin = !!u.isAdmin;
-  const hostLimit = isAdmin || plan === 'custom' ? '不限' : String(u.maxHosts || (plan === 'pro' ? 50 : 5));
-  const deviceLimit = isAdmin || plan === 'custom' ? '不限' : String(u.maxDevices || (plan === 'pro' ? 5 : 2));
+  const hostLimit = isAdmin ? '不限' : String(u.maxHosts || 5);
+  const deviceLimit = isAdmin ? '不限' : String(u.maxDevices || 2);
   const snippetCount = (state.snippets || []).reduce((n, p) => n + ((p.commands || []).length), 0);
   const hostsUsed = Math.max(Number(a.usage && a.usage.hosts) || 0, state.hosts.length);
   const devicesUsed = Math.max(1, Number(a.usage && a.usage.devices) || 0);
@@ -2315,9 +2316,10 @@ function accountDisplayData() {
     nickname: u.nickname || (username.includes('@') ? username.split('@')[0] : username) || '未登录',
     email: u.email || (username.includes('@') ? username : '未绑定邮箱'),
     plan,
-    planLabel: accountPlanLabel(plan),
-    isPro: plan === 'pro' || plan === 'custom' || isAdmin,
-    expiresAt: u.expiresAt ? accountDate(u.expiresAt) : '长期有效',
+    planName,
+    planLabel: (plan === 'pro' || plan === 'free' || plan === 'custom') ? accountPlanLabel(plan) : planName,
+    isPro: plan !== 'free' || isAdmin,
+    expiresAt: u.planExpiresAt ? accountDate(u.planExpiresAt) : (plan === 'free' ? '长期有效' : (u.expiresAt ? accountDate(u.expiresAt) : '长期有效')),
     hostLimit,
     deviceLimit,
     hostsUsed,
@@ -2420,26 +2422,72 @@ function openAccountPage() {
 
 function planModal(renew) {
   const a = accountDisplayData();
-  const pro = a.isPro;
-  openModal(`<h2>${renew ? '续费当前套餐' : '我的套餐'}</h2>
-    <div class="sub">当前账号：${esc(a.username || '未登录')}<br>到期时间：${esc(a.expiresAt)}</div>
-    <div class="plan-box ${pro ? 'active' : ''}">
-      <div class="plan-head"><b>${pro ? 'Pro 专业版' : 'Free 免费版'}</b><span class="acct-plan ${pro ? 'pro' : 'free'}">${pro ? '当前套餐' : '当前套餐'}</span></div>
-      <div class="plan-lines">
-        <div><span>云端主机</span><b>${esc(a.hostLimit)}</b></div>
-        <div><span>同步设备</span><b>${esc(a.deviceLimit)}</b></div>
-        <div><span>快捷指令 / 密钥 / 端口转发</span><b>不限</b></div>
-        <div><span>会话日志</span><b>保留 ${esc(a.retention)}</b></div>
-      </div>
+  const currentId = a.plan;
+  openModal(`<h2>${renew ? '续费 / 升级套餐' : '套餐商城'}</h2>
+    <div class="sub" id="planSub">当前账号：${esc(a.username || '未登录')}<br>当前套餐：${esc(a.planName)} · 到期：${esc(a.expiresAt)}</div>
+    <div id="planMallList" class="plan-mall-list"><div class="mall-loading">套餐加载中…</div></div>
+    <div class="redeem-box">
+      <div class="redeem-title">使用兑换码</div>
+      <div class="redeem-row"><input id="redeemCode" placeholder="输入套餐兑换码" autocomplete="off"><button class="primary" id="redeemBtn">兑换</button></div>
+      <div class="redeem-msg" id="redeemMsg">兑换成功后立即生效，同套餐续期会保留剩余天数。</div>
     </div>
-    <div class="sub" style="margin-top:14px">套餐续期和升级由管理员统一处理。把账号发给管理员即可开通或续费。</div>
-    <div class="modal-actions"><button class="ghost" id="planClose">关闭</button><button class="primary" id="planCopy">复制账号</button></div>`, (close) => {
+    <div class="modal-actions"><button class="ghost" id="planClose">关闭</button><button class="ghost" id="planCopy">复制账号</button></div>`, (close) => {
     $('#planClose').onclick = close;
     $('#planCopy').onclick = () => {
       try { native.clipboardWrite(a.username); toast('账号已复制：' + a.username, 'ok'); }
       catch { toast('账号：' + a.username); }
     };
+    const btn = $('#redeemBtn');
+    btn.onclick = async () => {
+      const code = String($('#redeemCode').value || '').trim().toUpperCase();
+      const msg = $('#redeemMsg');
+      if (!code) { msg.textContent = '请先填写兑换码'; msg.className = 'redeem-msg err'; return; }
+      btn.disabled = true; btn.textContent = '兑换中…';
+      msg.textContent = '正在校验兑换码…'; msg.className = 'redeem-msg';
+      try {
+        const r = await syncApi.request('/api/redeem', 'POST', { code });
+        const data = (r && r.data) || {};
+        msg.textContent = `兑换成功：${data.plan && data.plan.name ? data.plan.name : '套餐'} 已生效，到期 ${accountDate(data.expiresAt)}`;
+        msg.className = 'redeem-msg ok';
+        toast('套餐已更新', 'ok');
+        await refreshAccountPage();
+        const next = accountDisplayData();
+        const sub = $('#planSub');
+        if (sub) sub.innerHTML = `当前账号：${esc(next.username || '未登录')}<br>当前套餐：${esc(next.planName)} · 到期：${esc(next.expiresAt)}`;
+        loadPlanMall((data.plan && data.plan.id) || next.plan, next);
+      } catch (e) {
+        msg.textContent = e.message || '兑换失败';
+        msg.className = 'redeem-msg err';
+      } finally {
+        btn.disabled = false; btn.textContent = '兑换';
+      }
+    };
+    $('#redeemCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
+    loadPlanMall(currentId, a);
   });
+}
+
+async function loadPlanMall(currentId, account) {
+  const list = $('#planMallList');
+  if (!list) return;
+  try {
+    const r = await syncApi.request('/api/plans', 'GET');
+    const plans = Array.isArray(r.data) ? r.data : [];
+    list.innerHTML = plans.map((p) => {
+      const current = p.id === currentId;
+      return `<div class="mall-card ${current ? 'current' : ''}">
+        <div class="mall-head"><div><b>${esc(p.name)}</b><span class="mall-id">${esc(p.id)}</span></div><span class="mall-badge">${current ? '当前套餐' : (p.priceCents ? '¥' + (p.priceCents / 100).toFixed(2) : '兑换码开通')}</span></div>
+        <div class="mall-desc">${esc(p.description || '')}</div>
+        <div class="mall-meta"><span>${p.maxHosts} 台主机</span><span>${p.maxDevices} 台设备</span><span>${p.days ? p.days + ' 天' : '长期'}</span></div>
+        ${p.features ? `<div class="mall-feature">${esc(p.features)}</div>` : ''}
+      </div>`;
+    }).join('') || '<div class="mall-loading">暂无可用套餐</div>';
+    if (account && !plans.some((p) => p.id === currentId) && currentId) {
+      list.innerHTML += `<div class="mall-note">当前套餐 ${esc(currentId)} 未在商城中展示，请联系管理员。</div>`;
+    }
+  } catch (e) {
+    list.innerHTML = `<div class="mall-loading">${esc(e.message || '套餐加载失败')}</div>`;
+  }
 }
 
 function deviceTitle(d) {
@@ -2620,7 +2668,8 @@ function renderAccount() {
   const meName = $('#meName'); if (meName) meName.textContent = name;
   const meBadge = $('#meBadge');
   if (meBadge) {
-    const plan = u.plan || 'pro';
+    const plan = u.plan || 'free';
+  const planName = u.planName || accountPlanLabel(plan);
     meBadge.textContent = cfg.token ? accountPlanLabel(plan).toUpperCase() : '本地模式';
     meBadge.className = 'me-badge ' + (cfg.token ? (plan === 'free' ? 'free' : 'pro') : 'local');
   }

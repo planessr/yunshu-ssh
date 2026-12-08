@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f0d">
+<title>云枢 · 管理后台</title>
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+<div id="authView" class="auth-view" hidden>
+  <div class="auth-bg"></div>
+  <main class="auth-card">
+    <div class="brand-mark">YS</div>
+    <h1>云枢 <span>管理后台</span></h1>
+    <p class="muted" id="authHint">请输入管理员账号</p>
+    <form id="authForm" class="auth-form">
+      <label>账号<input id="authUser" autocomplete="username" placeholder="管理员账号" required></label>
+      <label>密码<input id="authPass" type="password" autocomplete="current-password" placeholder="密码" required minlength="8"></label>
+      <button class="btn primary block" id="authSubmit" type="submit">登录</button>
+      <p class="form-error" id="authError"></p>
+    </form>
+    <p class="auth-foot">云枢 SSH · 仅服务端管理 · 客户端直连主机</p>
+  </main>
+</div>
+
+<div id="appView" class="app-shell" hidden>
+  <aside class="sidebar">
+    <div class="side-brand">
+      <div class="brand-mark small">YS</div>
+      <div><strong>云枢</strong><small>管理后台</small></div>
+    </div>
+    <nav class="side-nav">
+      <button class="nav-item active" data-nav="overview"><span>◈</span>概览</button>
+      <button class="nav-item" data-nav="users"><span>◉</span>用户管理</button>
+      <button class="nav-item" data-nav="plans"><span>▤</span>套餐商城</button>
+      <button class="nav-item" data-nav="codes"><span>⌘</span>兑换码</button>
+    </nav>
+    <div class="side-bottom">
+      <div class="server-state"><i id="serverDot"></i><span id="serverText">连接中…</span></div>
+      <div class="side-user"><span id="adminName">管理员</span><button class="link" id="logoutBtn">退出</button></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="pageTitle">概览</h1>
+        <p id="pageSub" class="muted">服务端运行状态与用户概况</p>
+      </div>
+      <div class="top-actions"><span class="pill" id="clock"></span><button class="btn ghost" id="refreshBtn">刷新</button></div>
+    </header>
+
+    <section id="view-overview" class="view">
+      <div class="stat-grid" id="statGrid"></div>
+      <div class="panel">
+        <div class="panel-head"><h2>最近用户</h2><button class="link" data-go="users">全部用户 →</button></div>
+        <div id="recentUsers" class="recent-list"></div>
+      </div>
+    </section>
+
+    <section id="view-users" class="view" hidden>
+      <div class="toolbar">
+        <input id="userSearch" class="search" placeholder="搜索用户名或昵称">
+        <div class="spacer"></div>
+        <button class="btn primary" id="addUserBtn">+ 新增用户</button>
+      </div>
+      <div class="panel table-wrap">
+        <table class="data-table">
+          <thead><tr><th>用户</th><th>套餐</th><th>到期</th><th>设备</th><th>主机 / 指令</th><th>状态</th><th></th></tr></thead>
+          <tbody id="userRows"></tbody>
+        </table>
+        <div id="userEmpty" class="empty" hidden>没有匹配的用户</div>
+      </div>
+    </section>
+
+    <section id="view-user" class="view" hidden>
+      <div class="detail-head">
+        <button class="btn ghost" id="backUsers">← 返回用户列表</button>
+        <div class="detail-actions" id="detailActions"></div>
+      </div>
+      <div id="userDetail"></div>
+    </section>
+
+    <section id="view-plans" class="view" hidden>
+      <div class="toolbar"><p class="muted">套餐决定同步主机与设备额度，兑换码按套餐开通。</p><div class="spacer"></div><button class="btn primary" id="addPlanBtn">+ 新建套餐</button></div>
+      <div id="planGrid" class="plan-grid"></div>
+    </section>
+
+    <section id="view-codes" class="view" hidden>
+      <div class="split">
+        <div class="panel">
+          <div class="panel-head"><h2>生成兑换码</h2></div>
+          <form id="codeForm" class="form-grid">
+            <label>套餐<select id="codePlan" required></select></label>
+            <label>数量<input id="codeCount" type="number" min="1" max="200" value="1"></label>
+            <label>每条有效天数<input id="codeDays" type="number" min="1" max="3650" value="30"></label>
+            <label>可用次数<input id="codeUses" type="number" min="1" max="100" value="1"></label>
+            <label>兑换码有效期（天）<input id="codeValid" type="number" min="1" max="3650" value="365"></label>
+            <label class="span2">备注<input id="codeNote" maxlength="80" placeholder="例如：双十一活动"></label>
+            <div class="span2"><button class="btn primary" type="submit">生成</button></div>
+          </form>
+          <div id="codeResult" class="code-result" hidden></div>
+        </div>
+        <div class="panel code-help">
+          <div class="panel-head"><h2>兑换规则</h2></div>
+          <ul class="rules">
+            <li>同套餐兑换 = 在原到期时间上续期。</li>
+            <li>升级套餐立即生效，剩余天数保留。</li>
+            <li>降级兑换会被拒绝，需管理员手动调整。</li>
+            <li>套餐到期自动回到 Free，不锁定登录。</li>
+            <li>兑换码独立于注册邀请码，请勿混用。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="toolbar"><input id="codeSearch" class="search" placeholder="搜索兑换码 / 批次 / 备注"><div class="spacer"></div></div>
+      <div class="panel table-wrap">
+        <table class="data-table">
+          <thead><tr><th>兑换码</th><th>套餐</th><th>天数</th><th>已用</th><th>有效期</th><th>批次 / 备注</th><th>状态</th><th></th></tr></thead>
+          <tbody id="codeRows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal" hidden>
+  <div class="modal-mask" data-close></div>
+  <div class="modal-card" role="dialog" aria-modal="true">
+    <header><h2 id="modalTitle"></h2><button class="icon-btn" data-close aria-label="关闭">✕</button></header>
+    <form id="modalForm"><div id="modalBody" class="modal-body"></div><footer id="modalFoot"><button class="btn ghost" type="button" data-close>取消</button><button class="btn primary" id="modalSubmit" type="submit">保存</button></footer></form>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="/admin.js"></script>
+</body>
+</html>

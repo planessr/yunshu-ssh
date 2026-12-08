@@ -17,6 +17,48 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS plans (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  days INTEGER NOT NULL DEFAULT 30,
+  max_hosts INTEGER NOT NULL DEFAULT 5,
+  max_devices INTEGER NOT NULL DEFAULT 2,
+  price_cents INTEGER NOT NULL DEFAULT 0,
+  features TEXT DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS redeem_codes (
+  code TEXT PRIMARY KEY,
+  plan_id TEXT NOT NULL,
+  days INTEGER NOT NULL DEFAULT 30,
+  max_uses INTEGER NOT NULL DEFAULT 1,
+  used INTEGER NOT NULL DEFAULT 0,
+  batch TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  revoked INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  created_by INTEGER,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS redeem_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  plan_id TEXT NOT NULL,
+  days INTEGER NOT NULL,
+  before_plan TEXT,
+  before_expires_at TEXT,
+  after_plan TEXT,
+  after_expires_at TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS invite_codes (
   code TEXT PRIMARY KEY,
   note TEXT DEFAULT '',
@@ -98,7 +140,10 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE TABLE IF NOT EXISTS sync_blobs (
   user_id INTEGER PRIMARY KEY,
   data TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  hosts_count INTEGER NOT NULL DEFAULT 0,
+  snippets_count INTEGER NOT NULL DEFAULT 0,
+  packs_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS prefs (
@@ -109,6 +154,8 @@ CREATE TABLE IF NOT EXISTS prefs (
 CREATE INDEX IF NOT EXISTS idx_history_user ON history(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_transfers_user ON transfers(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_hosts_user ON hosts(user_id);
+CREATE INDEX IF NOT EXISTS idx_redeem_codes_plan ON redeem_codes(plan_id);
+CREATE INDEX IF NOT EXISTS idx_redeem_logs_user ON redeem_logs(user_id, id DESC);
 `;
 
 function open(dataDir) {
@@ -136,10 +183,35 @@ function migrate(db) {
     ['disabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['expires_at', 'TEXT'],
     ['nickname', 'TEXT'],
-    ['email', 'TEXT']
+    ['email', 'TEXT'],
+    ['plan_expires_at', 'TEXT'],
+    ['plan_source', "TEXT NOT NULL DEFAULT 'manual'"]
   ];
   for (const [name, def] of add) {
     if (!cols.includes(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${def}`);
+  }
+  const syncCols = db.prepare('PRAGMA table_info(sync_blobs)').all().map((c) => c.name);
+  for (const [name, def] of [
+    ['hosts_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['snippets_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['packs_count', 'INTEGER NOT NULL DEFAULT 0']
+  ]) {
+    if (!syncCols.includes(name)) db.exec(`ALTER TABLE sync_blobs ADD COLUMN ${name} ${def}`);
+  }
+  seedPlans(db);
+}
+
+function seedPlans(db) {
+  const stamp = new Date().toISOString();
+  const plans = [
+    ['free', 'Free 免费版', '基础同步额度，适合个人试用', 0, 5, 2, 0, '5 台主机 · 2 台设备', 1, 0],
+    ['pro', 'Pro 专业版', '更多主机与同步设备，适合长期使用', 30, 50, 5, 0, '50 台主机 · 5 台设备', 1, 1]
+  ];
+  for (const p of plans) {
+    if (!db.prepare('SELECT id FROM plans WHERE id = ?').get(p[0])) {
+      db.prepare('INSERT INTO plans (id,name,description,days,max_hosts,max_devices,price_cents,features,active,sort,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], stamp, stamp);
+    }
   }
 }
 

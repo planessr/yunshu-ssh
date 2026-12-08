@@ -37,10 +37,6 @@ ensure_base() {
     apt-get install -y nodejs
     have_node || die "Node 安装失败，请手动装 Node 22.5+ 后重试"
   fi
-  if ! need_cmd tmux; then
-    msg "安装 tmux（用于会话持久化）"
-    apt-get install -y tmux || warn "tmux 安装失败，可稍后手动安装"
-  fi
   need_cmd rsync || { apt-get update -y; apt-get install -y rsync; }
   id -u yunshu >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin yunshu
 }

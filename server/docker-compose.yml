@@ -12,4 +12,3 @@ services:
       PORT: 8022
       # 固定主密钥，方便迁移/多实例共享；不填会自动生成到 data/master.key
       # WEBSSH_MASTER_KEY: "在此填入64位十六进制"
-      MAX_UPLOAD: 4294967296
