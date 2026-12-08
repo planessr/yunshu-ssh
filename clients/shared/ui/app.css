@@ -475,3 +475,19 @@ button { cursor: pointer; }
   .mobile-nav button.active { color: #e8f0f6; }
   .mobile-nav button.active svg { stroke: #e8f0f6; }
 }
+
+@media (max-width: 860px) {
+  .me-account .me-avatar {
+    width: 50px; height: 50px; flex: 0 0 50px; border-radius: 50%;
+    background: #f1f3f5; color: #aeb8c2; display: grid; place-items: center;
+  }
+  .me-avatar svg { width: 30px; height: 30px; fill: none; stroke: #aeb8c2; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .me-badge {
+    align-self: flex-start; display: inline-flex; align-items: center;
+    height: 18px; padding: 0 9px; border-radius: 10px; font-size: 10px; font-weight: 650;
+  }
+  .me-badge.pro { color: #e8c66d; border: 1px solid rgba(232,198,109,.55); background: rgba(232,198,109,.05); }
+  .me-badge.local { color: #83909d; border: 1px solid #28333e; background: #10161c; }
+  .mp-ico.purple { background: #7c5cfc; }
+  .mp-ico.blue2 { background: #3b82f6; font-size: 18px; }
+}

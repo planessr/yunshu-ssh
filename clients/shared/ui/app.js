@@ -1600,9 +1600,8 @@ function renderAccount() {
   $('#accountName').textContent = name;
   $('#accountAvatar').textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
   $('#btnSideSync').disabled = !syncApi.usable();
-  const meAvatar = $('#meAvatar'); if (meAvatar) meAvatar.textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
   const meName = $('#meName'); if (meName) meName.textContent = name;
-  const meBadge = $('#meBadge'); if (meBadge) meBadge.textContent = $('#syncBadge').textContent;
+  const meBadge = $('#meBadge'); if (meBadge) { meBadge.textContent = cfg.token ? 'PRO' : '本地模式'; meBadge.className = 'me-badge ' + (cfg.token ? 'pro' : 'local'); }
   const vault = $('#vaultLabel'); if (vault) vault.textContent = cfg.token ? (cfg.username || '云枢空间') : '云枢空间';
 }
 
@@ -1634,10 +1633,7 @@ $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
 $('#mobileVault').onclick = openAccountPanel;
 $('#meAccount').onclick = openAccountPanel;
 $('#meSettings').onclick = () => settingsModal();
-$('#meSync').onclick = () => {
-  if (!syncApi.usable()) { toast('登录同步账号后才能同步', 'err'); openSyncModal('login'); return; }
-  syncApi.full();
-};
+$('#meFeedback').onclick = () => toast('反馈入口还在接入中');
 $('#meAbout').onclick = () => toast('云枢 SSH v' + (native.appVersion || '1.1.0'));
 $('#btnMobileBack').onclick = () => showMobilePage('control');
 document.querySelectorAll('[data-mobile-side]').forEach((b) => {
