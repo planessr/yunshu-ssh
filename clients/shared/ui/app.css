@@ -878,3 +878,16 @@ button { cursor: pointer; }
   .term-toolbar button[data-term-tool="keyboard"] { color: #9ff2c8; }
   .term-toolbar button[data-term-tool="keyboard"]:not(.on) { color: #c5cbd1; }
 }
+
+@media (max-width: 860px) {
+  .term-mini-keys .td-key { flex: 1 0 28px; font-size: 10px; }
+  .term-mini { gap: 5px; padding-left: 8px; padding-right: 8px; }
+  .td-history { width: 38px; flex-basis: 38px; }
+  .td-history svg { width: 18px; height: 18px; }
+}
+
+@media (max-width: 860px) {
+  .td-history { width: 36px; height: 36px; flex-basis: 36px; border-radius: 50%; }
+  .td-history svg { width: 19px; height: 19px; fill: none; stroke: #d8dee4; stroke-width: 1.4; stroke-linecap: round; }
+  .term-mini-keys .td-key { flex: 1 0 30px; font-size: 10.5px; }
+}

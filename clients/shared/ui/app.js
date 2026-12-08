@@ -633,7 +633,10 @@ function runSnippet(text) {
   const t = activeTab();
   if (!t) return toast('请先连接一台主机，再选指令', 'err');
   if (t.status !== 'connected') return toast('终端还没连上，稍等一下', 'err');
-  native.write(t.sid, String(text).replace(/\r?\n/g, '\r') + '\r');
+  const command = String(text).replace(/\r?\n/g, '\r');
+  native.write(t.sid, command + '\r');
+  const host = activeHost();
+  if (host) addHistory(host, command.replace(/\r/g, '\n'));
   toast('已执行', 'ok');
 }
 
@@ -1669,13 +1672,12 @@ function renderInfo(host) {
     <div class="info-row"><span>本地更新</span><span>${esc(fmtTime(host.updatedAt))}</span></div>`;
 }
 
-const historyBtn = $('#btnHistory');
-if (historyBtn) historyBtn.onclick = () => {
-  openModal(`<h2>命令历史</h2><div class="sub">只记录回车执行的命令，最多 500 条，登录同步账号后跨设备共享。</div>
+function openCommandHistory() {
+  openModal(`<h2>命令历史</h2><div class="sub">只记录回车执行的命令，最多 500 条；快捷指令和这里点选的命令也会记录，登录同步账号后跨设备共享。</div>
     <div class="file-list" style="max-height:56vh">${state.history.length ? state.history.slice(0, 200).map((h) => `
       <div class="file-row" data-cmd="${esc(h.command)}"><span class="fi">›</span>
         <span class="fname">${esc(h.command)}</span>
-        <span class="fsize">${esc(h.hostName)} · ${esc(fmtTime(h.createdAt))}</span></div>`).join('') : '<div class="empty-hosts">还没有记录</div>'}</div>
+        <span class="fsize">${esc(h.hostName)} · ${esc(fmtTime(h.createdAt))}</span></div>`).join('') : '<div class="empty-hosts">还没有记录<br>在终端里输入命令并回车，或运行快捷指令后会出现在这里。</div>'}</div>
     <div class="modal-actions"><button class="ghost" id="mClose">关闭</button><button class="ghost" id="mClear">清空历史</button></div>`,
     (close) => {
       $('#mClose').onclick = close;
@@ -1683,11 +1685,14 @@ if (historyBtn) historyBtn.onclick = () => {
       $('#modalBox .file-list').onclick = (e) => {
         const row = e.target.closest('[data-cmd]'); if (!row) return;
         const t = activeTab(); if (!t) return toast('请先打开终端', 'err');
+        const host = activeHost();
+        if (host) addHistory(host, row.dataset.cmd);
         native.write(t.sid, row.dataset.cmd + '\r'); close();
       };
     });
-};
-
+}
+const historyBtn = $('#btnHistory');
+if (historyBtn) historyBtn.onclick = openCommandHistory;
 const transfersBtn = $('#btnTransfers');
 if (transfersBtn) transfersBtn.onclick = () => {
   openModal(`<h2>传输记录</h2><div class="sub">最近 200 条上传/下载记录，登录同步账号后跨设备共享。</div>
@@ -2619,7 +2624,7 @@ $('#termDock').addEventListener('click', async (e) => {
     const act = tool.dataset.termTool;
     if (act === 'layout') { termKbMode = 'custom'; termKbOpen = true; renderTermDock(); }
     if (act === 'commands') { togglePanel('snippets'); }
-    if (act === 'history') { $('#btnHistory')?.click(); }
+    if (act === 'history') { openCommandHistory(); }
     if (act === 'theme') {
       const names = Object.keys(TERM_THEMES);
       const next = names[(names.indexOf(state.settings.theme) + 1) % names.length];
@@ -2638,6 +2643,7 @@ $('#termDock').addEventListener('click', async (e) => {
     return;
   }
   if (e.target.closest('#termAdd')) { hostModal(null); return; }
+  if (e.target.closest('#termHistory')) { openCommandHistory(); return; }
   if (e.target.closest('#termKbExpand')) { toggleTermKeyboard(true); return; }
   if (e.target.closest('#termKbToggle')) { toggleTermKeyboard(); return; }
   if (e.target.closest('#termHostClose')) {
