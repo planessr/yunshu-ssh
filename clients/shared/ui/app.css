@@ -1190,3 +1190,8 @@ body.desktop-nav .theme-swatch {
   .theme-swatch em { font-size: 8px; line-height: 9px; }
   body.desktop-nav .theme-swatch { height: 42px; }
 }
+
+/* 主机卡片的断开按钮：与“移除历史记录”区分 */
+.host-card .host-card-more.disconnect-x { color: #ff8f87; opacity: 1; }
+.host-card .host-card-more.disconnect-x:hover { background: #2a1618; color: #ffb4ad; }
+.conn-clear.disconnect-x { color: #ff8f87; border-color: #3c2528; background: #1a1114; }

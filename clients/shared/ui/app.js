@@ -722,15 +722,17 @@ function renderHosts() {
         <div class="host-card-sub">ssh ${esc(h.username || 'root')}${h.port && Number(h.port) !== 22 ? ' · ' + esc(h.port) : ''}</div>
       </div>
       ${isRecent
-        ? `<button class="host-card-more" data-recent-clear="${esc(h.id)}" title="从最近连接移除">✕</button>`
-        : `<button class="host-card-more" data-more="${esc(h.id)}" title="更多">⋯</button>`}
+        ? `<button class="host-card-more ${connected ? 'disconnect-x' : ''}" data-recent-clear="${esc(h.id)}" title="${connected ? '断开连接' : '从最近连接移除'}">✕</button>`
+        : (connected
+          ? `<button class="host-card-more disconnect-x" data-host-disconnect="${esc(h.id)}" title="断开连接">✕</button>`
+          : `<button class="host-card-more" data-more="${esc(h.id)}" title="更多">⋯</button>`)}
     </div>`;
   };
 
   list.innerHTML = `
     <section>
       <div class="section-head"><span class="section-title">最近连接</span><span class="section-count">${recent.length}</span><span class="spacer"></span></div>
-      ${recent.length ? `<div class="recent-grid">${recent.map((h) => hostCard(h, true)).join('')}</div>` : '<div class="empty-recent">连接过的主机会出现在这里，点卡片右上角的 ✕ 可以移除。</div>'}
+      ${recent.length ? `<div class="recent-grid">${recent.map((h) => hostCard(h, true)).join('')}</div>` : '<div class="empty-recent">连接过的主机会出现在这里；已连接时点 ✕ 断开，未连接时点 ✕ 移除记录。</div>'}
     </section>
     <section>
       <div class="section-head"><span class="section-title">分组</span><span class="section-count">${groupMap.size}</span><span class="spacer"></span></div>
@@ -746,6 +748,19 @@ function connectedHostIds() {
   const s = new Set();
   for (const t of tabs.values()) if (t.status === 'connected') s.add(t.hostId);
   return s;
+}
+
+/** 断开某台主机的所有会话，保留最近连接记录。 */
+function disconnectHost(hostId) {
+  const sessions = [...tabs.values()].filter((t) => t.hostId === hostId);
+  if (!sessions.length) return false;
+  const host = state.hosts.find((h) => h.id === hostId);
+  const count = sessions.length;
+  for (const t of sessions) closeTab(t.sid, true);
+  renderHosts();
+  renderMobileConnect();
+  toast(count > 1 ? `已断开「${host ? (host.name || host.host) : '主机'}」的 ${count} 个会话` : `已断开「${host ? (host.name || host.host) : '主机'}」`);
+  return true;
 }
 
 /* ------------------------------ 系统图标 ------------------------------ */
@@ -956,7 +971,13 @@ $('#hostList').addEventListener('click', (e) => {
   const clearRecent = e.target.closest('[data-recent-clear]');
   if (clearRecent) {
     e.stopPropagation();
-    clearRecentHost(clearRecent.dataset.recentClear);
+    if (!disconnectHost(clearRecent.dataset.recentClear)) clearRecentHost(clearRecent.dataset.recentClear);
+    return;
+  }
+  const disconnect = e.target.closest('[data-host-disconnect]');
+  if (disconnect) {
+    e.stopPropagation();
+    disconnectHost(disconnect.dataset.hostDisconnect);
     return;
   }
   const more = e.target.closest('[data-more]');
@@ -1059,6 +1080,7 @@ function hostMenu(id, anchor) {
   menu.className = 'ctx-menu';
   menu.innerHTML = `
     <button data-act="open">打开</button>
+    ${connectedHostIds().has(id) ? '<button data-act="disconnect">断开连接</button>' : ''}
     <button data-act="edit">编辑</button>
     <button data-act="dup">复制一份</button>
     <button data-act="del" class="danger-text">删除</button>`;
@@ -1074,6 +1096,7 @@ function hostMenu(id, anchor) {
     if (!act) return;
     off();
     if (act === 'open') openHostById(id);
+    if (act === 'disconnect') disconnectHost(id);
     if (act === 'edit') hostModal(h);
     if (act === 'dup') hostModal({ ...h, id: uid(), name: h.name + ' 副本', updatedAt: nowIso() });
     if (act === 'del') {
@@ -1444,7 +1467,7 @@ function renderMobileConnect() {
     .sort((a, b) => String(b.at).localeCompare(String(a.at)))
     .slice(0, 8);
   if (!rows.length) {
-    list.innerHTML = '<div class="conn-empty">还没有历史连接。<br>连接过的主机会出现在这里，点右侧 ✕ 可以移除。</div>';
+    list.innerHTML = '<div class="conn-empty">还没有历史连接。<br>连接过的主机会出现在这里；已连接时点 ✕ 断开，未连接时点 ✕ 移除记录。</div>';
     return;
   }
   list.innerHTML = rows.map(({ h }) => {
@@ -1457,7 +1480,7 @@ function renderMobileConnect() {
         <div class="conn-name">${online ? '<span class="conn-dot" title="在线"></span>' : ''}${esc(h.name || h.host)}</div>
         <div class="conn-sub">ssh ${esc(h.username || 'root')} ${esc(label)}</div>
       </div>
-      <button class="conn-clear" data-conn-clear="${esc(h.id)}" title="从历史连接移除">✕</button>
+      <button class="conn-clear ${online ? 'disconnect-x' : ''}" data-conn-clear="${esc(h.id)}" title="${online ? '断开连接' : '从历史连接移除'}">✕</button>
     </div>`;
   }).join('');
 }
@@ -1673,7 +1696,7 @@ function activateTab(sid) {
   if (sftp.open && sftp.mode === 'info') renderInfo(host);
 }
 
-function closeTab(sid) {
+function closeTab(sid, keepPage) {
   const tab = tabs.get(sid); if (!tab) return;
   if (tab.local) native.localClose(sid); else native.close(sid);
   try { tab.term.dispose(); } catch {}
@@ -1685,7 +1708,7 @@ function closeTab(sid) {
     activeSid = null;
     if (next) activateTab(next); else { $('#welcome').hidden = false; $('#statusHost').textContent = '未连接'; $('#statusText').textContent = '就绪'; $('#statusLatency').textContent = ''; }
   }
-  if ((isMobile() || desktopNavMode) && tabs.size === 0) { showMobilePage('control'); }
+  if (!keepPage && (isMobile() || desktopNavMode) && tabs.size === 0) { showMobilePage('control'); }
   else updateMobileChrome();
   updateKeybar();
   renderTabs(); renderHosts();
@@ -2631,7 +2654,11 @@ $('#mobileNav').onclick = (e) => {
 };
 $('#mobileRecentList').onclick = (e) => {
   const clear = e.target.closest('[data-conn-clear]');
-  if (clear) { e.stopPropagation(); clearRecentHost(clear.dataset.connClear); return; }
+  if (clear) {
+    e.stopPropagation();
+    if (!disconnectHost(clear.dataset.connClear)) clearRecentHost(clear.dataset.connClear);
+    return;
+  }
   const card = e.target.closest('[data-conn-host]');
   if (card) openHostById(card.dataset.connHost);
 };
