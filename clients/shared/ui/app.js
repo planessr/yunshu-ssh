@@ -9,6 +9,37 @@ const KEY = 'yunshu.client.v1';
 /** 打包时写死官方同步地址，用户看不到也可不改 */
 const BUILTIN_SYNC_URL = String((window.YUNSHU_CONFIG || {}).syncUrl || '').replace(/\/+$/, '');
 const SHOW_SERVER_FIELD = !BUILTIN_SYNC_URL || !!(window.YUNSHU_CONFIG || {}).showServerField;
+const OFFICIAL_SERVER = !!BUILTIN_SYNC_URL && !SHOW_SERVER_FIELD;
+const OFFICIAL_HOST = BUILTIN_SYNC_URL.replace(/^https?:\/\//i, '').split('/')[0];
+
+/** 同步提示里不出现服务地址 */
+function scrubServerText(value) {
+  let text = String(value == null ? '' : value);
+  if (BUILTIN_SYNC_URL) text = text.split(BUILTIN_SYNC_URL).join('同步服务');
+  if (OFFICIAL_HOST) text = text.split(OFFICIAL_HOST).join('同步服务');
+  return text.replace(/https?:\/\/[^\s，。；'"<>）)]+/gi, '同步服务');
+}
+
+function syncErrorMessage(err) {
+  const raw = String((err && err.message) || '');
+  if ((OFFICIAL_HOST && raw.includes(OFFICIAL_HOST)) || /https?:\/\//i.test(raw) ||
+      /无法连接同步服务|Failed to fetch|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|NetworkError/i.test(raw)) {
+    return '无法连接同步服务，请检查网络后重试';
+  }
+  return scrubServerText(raw) || '无法连接同步服务';
+}
+
+async function syncNativeRequest(payload) {
+  let res;
+  try { res = await native.syncRequest(payload); }
+  catch (err) { throw new Error(syncErrorMessage(err)); }
+  if (res && res.status === 0) throw new Error('无法连接同步服务，请检查网络后重试');
+  return res;
+}
+
+function serverLabel(url) {
+  return OFFICIAL_SERVER ? '官方同步服务' : (url || '未配置');
+}
 
 if (!native) {
   document.body.innerHTML = '<div style="height:100%;display:grid;place-items:center;color:#7d8b99;font:14px sans-serif;text-align:center;line-height:2">' +
@@ -46,6 +77,7 @@ function load() {
       ...d, ...raw,
       settings: { ...d.settings, ...(raw.settings || {}), sync: { ...d.settings.sync, ...((raw.settings||{}).sync||{}) } }
     };
+    if (OFFICIAL_SERVER) out.settings.sync.url = '';
     if (!out.settings.keybarV3) {
       const oldKeys = Array.isArray(raw.settings && raw.settings.keybarKeys) ? raw.settings.keybarKeys : null;
       const isOldDefault = oldKeys && oldKeys.length === 12 && oldKeys.every((v, i) => Number(v) === i);
@@ -222,7 +254,7 @@ const syncApi = {
   baseUrl() { return BUILTIN_SYNC_URL || this.cfg.url; },
   usable() { return !!(this.baseUrl() && this.cfg.token); },
   async request(path, method, body) {
-    const res = await native.syncRequest({ url: this.baseUrl(), method, path, token: this.cfg.token, body });
+    const res = await syncNativeRequest({ url: this.baseUrl(), method, path, token: this.cfg.token, body });
     if (res.status === 401) {
       this.cfg.token = ''; persist(true); this.badge();
       throw new Error('同步登录已失效，请在设置里重新登录');
@@ -236,16 +268,16 @@ const syncApi = {
   },
   async register(url, username, password, inviteCode) {
     const clean = (url || BUILTIN_SYNC_URL).replace(/\/+$/, '');
-    const res = await native.syncRequest({ url: clean, method: 'POST', path: '/api/register', body: { username, password, inviteCode, deviceId: state.deviceId, deviceName: native.platform } });
-    if (res.status !== 200 || !res.data || !res.data.token) throw new Error((res.data && res.data.error) || '注册失败');
-    this.cfg.url = clean; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
+    const res = await syncNativeRequest({ url: clean, method: 'POST', path: '/api/register', body: { username, password, inviteCode, deviceId: state.deviceId, deviceName: native.platform } });
+    if (res.status !== 200 || !res.data || !res.data.token) throw new Error(scrubServerText((res.data && res.data.error) || '注册失败'));
+    this.cfg.url = SHOW_SERVER_FIELD ? clean : ''; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
     persist(true); this.badge();
   },
   async login(url, username, password) {
     const clean = (url || BUILTIN_SYNC_URL).replace(/\/+$/, '');
-    const res = await native.syncRequest({ url: clean, method: 'POST', path: '/api/token', body: { username, password, deviceId: state.deviceId, deviceName: native.platform } });
-    if (res.status !== 200 || !res.data || !res.data.token) throw new Error((res.data && res.data.error) || '登录失败');
-    this.cfg.url = clean; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
+    const res = await syncNativeRequest({ url: clean, method: 'POST', path: '/api/token', body: { username, password, deviceId: state.deviceId, deviceName: native.platform } });
+    if (res.status !== 200 || !res.data || !res.data.token) throw new Error(scrubServerText((res.data && res.data.error) || '登录失败'));
+    this.cfg.url = SHOW_SERVER_FIELD ? clean : ''; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
     persist(true); this.badge();
   },
   async pull(silent) {
@@ -2200,7 +2232,7 @@ function settingsModal() {
       <div class="seg" id="fsSeg">${FS_LEVELS.map((n) => `<button data-fs="${n}" class="${n === s.fontSize ? 'active' : ''}">${n}</button>`).join('')}</div>
     </div>
     <div class="field"><label>同步服务器</label>
-      <div class="info-row" style="border:0;padding:0 0 4px"><span>${cfg.url ? esc(cfg.url) : '未配置'}</span><span>${cfg.token ? esc(cfg.username || '已登录') : '未登录'}</span></div>
+      <div class="info-row" style="border:0;padding:0 0 4px"><span>${esc(serverLabel(cfg.url))}</span><span>${cfg.token ? esc(cfg.username || '已登录') : '未登录'}</span></div>
       <div class="seg"><button id="btnSyncLogin" class="active">${cfg.token ? '更换账号' : '登录同步账号'}</button><button id="btnSyncNow">立即同步</button><button id="btnSyncOut">退出</button></div>
       <div class="sub" style="margin:8px 0 0">${cfg.token ? (cfg.auto === false ? '自动同步已关闭：不会自动上传或拉取，可点下方「立即同步」手动完成一次。' : '自动同步已开启：改动后自动上传，每 15 秒自动拉取一次；也可以手动点「立即同步」。') : '登录后可开启自动同步，也可以随时手动同步。'}</div>
     </div>
