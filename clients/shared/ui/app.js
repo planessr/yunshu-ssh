@@ -17,7 +17,7 @@ if (!native) {
 
 /* ------------------------------ 状态 ------------------------------ */
 const DEFAULTS = () => ({
-  hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [], deletedPacks: [], sideView: 'hosts',
+  hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [], deletedPacks: [], keys: [], deletedKeys: [], sideView: 'hosts',
   deviceId: 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
   settings: { fontSize: 13, sync: { url: '', token: '', username: '', lastSyncAt: '', serverUpdatedAt: '' } }
 });
@@ -34,7 +34,9 @@ function load() {
     };
     out.snippets = normalizePacks(out.snippets);
     if (!Array.isArray(out.deletedPacks)) out.deletedPacks = [];
-    if (out.sideView !== 'packs') out.sideView = 'hosts';
+    out.keys = Array.isArray(out.keys) ? out.keys : [];
+    out.deletedKeys = Array.isArray(out.deletedKeys) ? out.deletedKeys : [];
+    if (!['hosts', 'packs', 'keys'].includes(out.sideView)) out.sideView = 'hosts';
     return out;
   } catch { return DEFAULTS(); }
 }
@@ -139,13 +141,20 @@ const syncApi = {
     persist(true); this.badge();
   },
   async pull(silent) {
-    if (!this.usable()) return;
-    const res = await this.request('/api/sync', 'GET');
-    this.cfg.serverUpdatedAt = res.data.updatedAt || '';
-    if (res.data.blob) mergeSnapshot(JSON.parse(res.data.blob));
-    persist(true);
-    renderHosts();
-    if (!silent) toast('已同步最新数据', 'ok');
+    if (!this.usable() || this._pulling) return;
+    this._pulling = true;
+    try {
+      const res = await this.request('/api/sync', 'GET');
+      this.cfg.serverUpdatedAt = res.data.updatedAt || '';
+      if (res.data.blob) mergeSnapshot(JSON.parse(res.data.blob));
+      persist(true);
+      renderSide();
+      renderSnippets();
+      this.badge('ok');
+      if (!silent) toast('已同步最新数据', 'ok');
+    } finally {
+      this._pulling = false;
+    }
   },
   async push() {
     if (!this.usable()) return;
@@ -154,17 +163,32 @@ const syncApi = {
     if (res.status === 409) {
       if (res.data.blob) mergeSnapshot(JSON.parse(res.data.blob));
       this.cfg.serverUpdatedAt = res.data.updatedAt || '';
-      persist(true); renderHosts();
+      persist(true); renderSide(); renderSnippets();
       return this.push();
     }
     this.cfg.serverUpdatedAt = res.data.updatedAt || this.cfg.serverUpdatedAt;
     this.cfg.lastSyncAt = nowIso();
-    persist(true); this.badge();
+    persist(true); this.badge('ok');
   },
   schedule() {
     if (!this.usable()) return;
     clearTimeout(this._t);
-    this._t = setTimeout(() => { this.push().catch((e) => { this.badge('err'); console.warn(e.message); }); }, 1800);
+    this._t = setTimeout(() => { this.push().catch((e) => { this.badge('err'); console.warn(e.message); }); }, 1500);
+  },
+  /** 自动同步：启动后每 15 秒拉一次，回到前台/恢复联网立即拉；手动按钮仍然保留 */
+  startAuto() {
+    this.stopAuto();
+    if (!this.usable()) return;
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+      this.pull(true).catch((e) => { this.badge('err'); console.warn('自动同步失败', e.message); });
+    };
+    this._poll = setInterval(tick, 15000);
+    setTimeout(tick, 1500);
+  },
+  stopAuto() {
+    if (this._poll) clearInterval(this._poll);
+    this._poll = null;
   },
   async full() {
     if (!this.usable()) { openSyncModal(); return; }
@@ -178,10 +202,17 @@ const syncApi = {
   },
   badge(mode) {
     const el = $('#syncBadge');
-    if (!this.usable()) { el.className = 'badge off'; el.textContent = '本地'; return; }
-    if (mode === 'busy') { el.className = 'badge'; el.textContent = '同步中…'; return; }
-    if (mode === 'err') { el.className = 'badge warn'; el.textContent = '同步异常'; return; }
-    el.className = 'badge on'; el.textContent = '已同步';
+    if (!this.usable()) {
+      el.className = 'badge off'; el.textContent = '本地模式';
+      const side = $('#btnSideSync'); if (side) side.disabled = true;
+      renderAccount();
+      return;
+    }
+    const side = $('#btnSideSync'); if (side) side.disabled = false;
+    if (mode === 'busy') { el.className = 'badge'; el.textContent = '同步中…'; renderAccount(); return; }
+    if (mode === 'err') { el.className = 'badge warn'; el.textContent = '同步异常'; renderAccount(); return; }
+    el.className = 'badge on'; el.textContent = '自动同步';
+    renderAccount();
   }
 };
 
@@ -193,6 +224,8 @@ function snapshot() {
     history: state.history.slice(0, 500),
     snippets: state.snippets,
     deletedPacks: state.deletedPacks.filter((d) => Date.now() - new Date(d.updatedAt).getTime() < 90 * 864e5),
+    keys: state.keys,
+    deletedKeys: state.deletedKeys.filter((d) => Date.now() - new Date(d.updatedAt).getTime() < 90 * 864e5),
     transfers: state.transfers.slice(0, 200)
   };
 }
@@ -220,18 +253,29 @@ function mergeSnapshot(remote) {
   state.deletedHosts = [...dels.values()];
   state.history = mergeList(state.history, remote.history, 500);
   mergePacks(normalizePacks(remote.snippets), remote.deletedPacks);
+  mergeKeys(remote.keys, remote.deletedKeys);
   state.transfers = mergeList(state.transfers, remote.transfers, 200);
 }
 function normalizePacks(list) {
   const arr = Array.isArray(list) ? list.filter(Boolean) : [];
-  if (arr.every((p) => Array.isArray(p.commands))) return arr;
+  if (arr.every((p) => Array.isArray(p.commands))) {
+    return arr.map((p) => ({
+      ...p,
+      name: p.name || '未命名',
+      commands: (p.commands || []).filter((c) => c && c.text).map((c, i) => ({
+        id: c.id || ('c_' + i + '_' + Math.random().toString(36).slice(2, 6)),
+        text: String(c.text),
+        ...(c.name ? { name: String(c.name) } : {})
+      }))
+    }));
+  }
   const flat = arr.filter((s) => s && s.text);
   if (!flat.length) return [];
   const at = new Date().toISOString();
   return [{
     id: 'p_legacy',
     name: '常用指令',
-    commands: flat.map((s, i) => ({ id: s.id || 'c_' + i, text: s.text })),
+    commands: flat.map((s, i) => ({ id: s.id || 'c_' + i, text: s.text, ...(s.name ? { name: s.name } : {}) })),
     createdAt: at, updatedAt: at
   }];
 }
@@ -256,6 +300,26 @@ function mergePacks(remotePacks, remoteDeleted) {
   state.deletedPacks = [...dels.values()];
 }
 
+function mergeKeys(remoteKeys, remoteDeleted) {
+  const local = new Map((state.keys || []).map((k) => [k.id, k]));
+  const dels = new Map((state.deletedKeys || []).map((d) => [d.id, d]));
+  for (const rk of remoteKeys || []) {
+    if (!rk || !rk.id || !rk.privateKey) continue;
+    const cur = local.get(rk.id), del = dels.get(rk.id);
+    if (del && (rk.updatedAt || '') > (del.updatedAt || '')) { dels.delete(rk.id); local.set(rk.id, rk); continue; }
+    if (!cur || (rk.updatedAt || '') >= (cur.updatedAt || '')) local.set(rk.id, rk);
+  }
+  for (const rd of remoteDeleted || []) {
+    if (!rd || !rd.id) continue;
+    const cur = local.get(rd.id);
+    if (cur && (rd.updatedAt || '') > (cur.updatedAt || '')) { local.delete(rd.id); dels.set(rd.id, rd); }
+    const d = dels.get(rd.id);
+    if (!d || (rd.updatedAt || '') > (d.updatedAt || '')) dels.set(rd.id, rd);
+  }
+  state.keys = [...local.values()].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 100);
+  state.deletedKeys = [...dels.values()];
+}
+
 function mergeList(a, b, cap) {
   const map = new Map();
   for (const x of [...(b || []), ...(a || [])]) if (x && x.id) map.set(x.id, x);
@@ -266,54 +330,142 @@ function mergeList(a, b, cap) {
 let activeFilter = '';
 
 function setSideView(view) {
-  state.sideView = view === 'packs' ? 'packs' : 'hosts';
-  $('.side-tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.side === state.sideView));
-  $('#search').placeholder = state.sideView === 'packs' ? '搜索指令包 / 指令' : '搜索主机 / 分组';
-  $('#btnAdd').title = state.sideView === 'packs' ? '新建指令包' : '新建主机';
+  state.sideView = (view === 'packs' || view === 'keys') ? view : 'hosts';
+  $('.side-nav').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.side === state.sideView));
+  const map = {
+    hosts: ['主机', '请输入要搜索的主机、IP 地址或分组', '新建主机'],
+    packs: ['快捷指令', '搜索指令包 / 指令昵称 / 命令', '新建指令包'],
+    keys: ['密钥管理', '搜索密钥名称', '新建密钥']
+  };
+  const cur = map[state.sideView];
+  $('#homeTitle').textContent = cur[0];
+  $('#search').placeholder = cur[1];
+  $('#homeToolbar').hidden = false;
+  $('#btnLocalTerminal').hidden = state.sideView !== 'hosts';
+  $('#hostList').className = 'home-body' + (state.sideView === 'keys' ? ' key-list' : '');
+  $('#btnWelcomeAdd').innerHTML = state.sideView === 'hosts' ? '＋ 添加主机' : (state.sideView === 'packs' ? '＋ 新建指令包' : '＋ 新建密钥');
   persist();
 }
 function renderSide() {
   setSideView(state.sideView);
-  if (state.sideView === 'packs') renderPacks(); else renderHosts();
+  if (state.sideView === 'packs') renderPacks();
+  else if (state.sideView === 'keys') renderKeys();
+  else renderHosts();
 }
 function filteredHosts() {
   const q = activeFilter.trim().toLowerCase();
   if (!q) return state.hosts;
-  return state.hosts.filter((h) => [h.name, h.host, h.username, h.group].some((v) => String(v || '').toLowerCase().includes(q)));
+  return state.hosts.filter((h) => [h.name, h.host, h.username, h.group, h.os, h.detectedOs].some((v) => String(v || '').toLowerCase().includes(q)));
 }
 function renderHosts() {
-  if (state.sideView === 'packs') return renderPacks();
+  if (state.sideView !== 'hosts') return;
   const list = $('#hostList');
   const items = filteredHosts();
-  if (!items.length) {
-    list.innerHTML = state.hosts.length
-      ? '<div class="empty-hosts">没有匹配的主机</div>'
-      : '<div class="empty-hosts">还没有主机<br>点右上角 ＋ 添加</div>';
+  if (!state.hosts.length) {
+    list.innerHTML = `<div class="empty-panel">
+      <div class="empty-art">🖥️</div>
+      <b>还没有主机</b>
+      <span>点上方「添加主机」，填上 IP、用户名和密码就能连。<br>也可以先登录左上角账号，把其他设备的主机同步过来。</span>
+    </div>`;
     return;
   }
-  const groups = new Map();
-  for (const h of items) {
-    const g = (h.group || '默认').trim() || '默认';
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(h);
+  if (!items.length) {
+    list.innerHTML = '<div class="empty-panel"><div class="empty-art">🔎</div><b>没有匹配的主机</b><span>换个名称、IP 或分组再搜一下。</span></div>';
+    return;
   }
-  list.innerHTML = [...groups.entries()].map(([g, arr]) => `
-    <div class="group-title">${esc(g)} · ${arr.length}</div>
-    ${arr.map((h) => `
-      <div class="host-item ${openTabs.has(h.id) ? 'active' : ''}" data-host="${esc(h.id)}">
-        <span class="host-dot ${connectedHostIds().has(h.id) ? 'on' : ''}"></span>
-        <div class="host-main">
-          <div class="host-name">${esc(h.name || h.host)}</div>
-          <div class="host-addr">${esc(h.username)}@${esc(h.host)}:${esc(h.port || 22)}${h.persistent && native.platform === 'desktop' ? ' · tmux' : ''}</div>
-        </div>
-        <button class="host-more" data-more="${esc(h.id)}">⋯</button>
-      </div>`).join('')}
-  `).join('');
+
+  const recent = [...items].filter((h) => h.lastConnectedAt)
+    .sort((a, b) => String(b.lastConnectedAt).localeCompare(String(a.lastConnectedAt)))
+    .slice(0, 6);
+  const fallbackRecent = recent.length ? recent : items.slice(0, 6);
+  const groupMap = new Map();
+  for (const h of items) {
+    const g = (h.group || '').trim();
+    if (!g || g === '默认') continue;
+    if (!groupMap.has(g)) groupMap.set(g, []);
+    groupMap.get(g).push(h);
+  }
+
+  const hostCard = (h, isRecent) => {
+    const osKey = hostOsKey(h);
+    const connected = connectedHostIds().has(h.id);
+    return `<div class="host-card ${isRecent ? 'recent' : ''}" data-host="${esc(h.id)}">
+      ${connected ? '<span class="host-conn"></span>' : ''}
+      ${osIcon(osKey)}
+      <div class="host-card-main">
+        <div class="host-card-name">${esc(h.name || h.host)}</div>
+        <div class="host-card-sub">ssh ${esc(h.username || 'root')}${h.port && Number(h.port) !== 22 ? ' · ' + esc(h.port) : ''}</div>
+      </div>
+      ${isRecent
+        ? `<button class="host-card-more" data-recent-clear="${esc(h.id)}" title="从最近连接移除">✕</button>`
+        : `<button class="host-card-more" data-more="${esc(h.id)}" title="更多">⋯</button>`}
+    </div>`;
+  };
+
+  list.innerHTML = `
+    <section>
+      <div class="section-head"><span class="section-title">最近连接</span><span class="section-count">${fallbackRecent.length}</span><span class="spacer"></span></div>
+      <div class="recent-grid">${fallbackRecent.map((h) => hostCard(h, true)).join('')}</div>
+    </section>
+    <section>
+      <div class="section-head"><span class="section-title">分组</span><span class="section-count">${groupMap.size}</span><span class="spacer"></span></div>
+      ${groupMap.size ? `<div class="group-grid">${[...groupMap.entries()].map(([g, arr]) => `<div class="group-card" data-group="${esc(g)}"><span class="folder">▣</span><b>${esc(g)}</b><span>${arr.length} 台</span></div>`).join('')}</div>`
+        : `<div class="empty-panel" style="padding:26px 16px"><div class="empty-art">🗂️</div><b>暂无分组</b><span>编辑主机时填一个分组名，就会自动出现在这里。</span></div>`}
+    </section>
+    <section>
+      <div class="section-head"><span class="section-title">主机</span><span class="section-count">${items.length}</span><span class="spacer"></span></div>
+      <div class="host-grid">${items.map((h) => hostCard(h, false)).join('')}</div>
+    </section>`;
 }
 function connectedHostIds() {
   const s = new Set();
   for (const t of tabs.values()) if (t.status === 'connected') s.add(t.hostId);
   return s;
+}
+
+/* ------------------------------ 系统图标 ------------------------------ */
+const OS_ICONS = {
+  ubuntu: { label: 'Ubuntu', svg: '<circle cx="12" cy="12" r="9" fill="#e95420"/><circle cx="7.4" cy="12" r="1.6" fill="#fff"/><circle cx="13.4" cy="7.3" r="1.6" fill="#fff"/><circle cx="13.4" cy="16.7" r="1.6" fill="#fff"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="#fff" stroke-width="1.2"/>' },
+  debian: { label: 'Debian', svg: '<circle cx="12" cy="12" r="9" fill="#a80030"/><path d="M14.8 6.2c3 .6 4.1 3.2 3.1 5.8-1 2.6-3.8 4.3-6.9 4.3-2.2 0-4.4-.9-5.8-2.6 2.3 2.6 6.6 3.2 9.6-.9 1.2-1.7 1.4-4 .2-6.6z" fill="#fff"/><circle cx="8.2" cy="8.6" r=".9" fill="#fff"/>' },
+  centos: { label: 'CentOS', svg: '<circle cx="12" cy="12" r="9" fill="#932279"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">C</text>' },
+  rocky: { label: 'Rocky Linux', svg: '<circle cx="12" cy="12" r="9" fill="#10b981"/><path d="M4.8 16.2L9 8.2l3 4.2 3-4.2 4.2 8z" fill="#fff"/>' },
+  almalinux: { label: 'AlmaLinux', svg: '<circle cx="12" cy="12" r="9" fill="#f0522b"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">A</text>' },
+  fedora: { label: 'Fedora', svg: '<circle cx="12" cy="12" r="9" fill="#294172"/><path d="M12.4 5.8c-2.6 0-4.6 1.9-4.6 4.4v4.4c0 1.8 1.4 3.2 3.2 3.2h3.5" fill="none" stroke="#fff" stroke-width="1.6"/><circle cx="12" cy="10.2" r="3" fill="#fff"/>' },
+  alpine: { label: 'Alpine', svg: '<circle cx="12" cy="12" r="9" fill="#0d597f"/><path d="M4.5 16.5L9 9l2.6 4 2-3 4.8 7.5z" fill="#fff"/>' },
+  arch: { label: 'Arch Linux', svg: '<circle cx="12" cy="12" r="9" fill="#1793d1"/><path d="M12 4.4l6.2 13.2-3.2-1.2-3 1.4-3-1.4-3.2 1.2z" fill="#fff"/><path d="M12 8.8l2.3 5.4-2.3-.9-2.3.9z" fill="#1793d1"/>' },
+  opensuse: { label: 'openSUSE', svg: '<circle cx="12" cy="12" r="9" fill="#73ba25"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">S</text>' },
+  openwrt: { label: 'OpenWrt', svg: '<circle cx="12" cy="12" r="9" fill="#00b5e2"/><path d="M6.5 14.5c3-3 8-3 11 0M8.5 16.5c2-2 5-2 7 0" fill="none" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="9.2" r="1.2" fill="#fff"/>' },
+  kali: { label: 'Kali Linux', svg: '<circle cx="12" cy="12" r="9" fill="#268bce"/><path d="M6 12h4l2-3 2 6 2-3h2" fill="none" stroke="#fff" stroke-width="1.4"/>' },
+  freebsd: { label: 'FreeBSD', svg: '<circle cx="12" cy="12" r="9" fill="#ab2b28"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">B</text>' },
+  linux: { label: 'Linux', svg: '<circle cx="12" cy="12" r="9" fill="#1c2b33"/><ellipse cx="12" cy="13.2" rx="5" ry="5.7" fill="#f5f7fa"/><ellipse cx="12" cy="14.2" rx="3" ry="3.9" fill="#26343d"/><circle cx="10.2" cy="9.6" r=".7" fill="#fff"/><circle cx="13.8" cy="9.6" r=".7" fill="#fff"/><path d="M10.7 10.2l1.3-1.1 1.3 1.1-1.3.9z" fill="#f6a623"/><path d="M9 18.8l1.4-1 1.6 1.4 1.6-1.4 1.4 1" fill="none" stroke="#f6a623" stroke-width="1.3"/>' },
+  windows: { label: 'Windows', svg: '<rect x="4" y="4" width="7" height="7" rx="1" fill="#00a4ef"/><rect x="13" y="4" width="7" height="7" rx="1" fill="#00a4ef"/><rect x="4" y="13" width="7" height="7" rx="1" fill="#00a4ef"/><rect x="13" y="13" width="7" height="7" rx="1" fill="#00a4ef"/>' },
+  macos: { label: 'macOS', svg: '<circle cx="12" cy="12" r="9" fill="#1c1c1e"/><path d="M14.2 7.2c-.8.5-1.4 1.4-1.4 2.4 1.1.1 2 .7 2.3 1.7-.9.5-1.5 1.4-1.5 2.5 0 1.9 1.6 2.7 3.1 2.7.7 0 1.4-.2 2-.6-1.3-1.7-2-4.1-1.4-6.2.2-.7.6-1.3 1-1.7-.6-.5-1.3-.8-2.1-.8z" fill="#fff"/><path d="M12.2 7.4c.5-.6 1.2-.9 1.8-.8 0 .6-.2 1.2-.7 1.6-.5.5-1.1.8-1.7.7 0-.6.2-1.1.6-1.5z" fill="#fff"/>' },
+  unknown: { label: '服务器', svg: '<rect x="4" y="5" width="16" height="6" rx="2" fill="none" stroke="#3ddc97" stroke-width="1.4"/><rect x="4" y="13" width="16" height="6" rx="2" fill="none" stroke="#3ddc97" stroke-width="1.4"/><circle cx="7.5" cy="8" r=".9" fill="#3ddc97"/><circle cx="7.5" cy="16" r=".9" fill="#3ddc97"/>' }
+};
+
+function hostOsKey(h) {
+  const raw = String((h && h.os && h.os !== 'auto' ? h.os : (h && h.detectedOs)) || '').toLowerCase();
+  if (!raw) return 'unknown';
+  if (raw.includes('ubuntu')) return 'ubuntu';
+  if (raw.includes('debian') || raw.includes('raspbian')) return 'debian';
+  if (raw.includes('rocky')) return 'rocky';
+  if (raw.includes('alma')) return 'almalinux';
+  if (raw.includes('centos')) return 'centos';
+  if (raw.includes('fedora')) return 'fedora';
+  if (raw.includes('alpine')) return 'alpine';
+  if (raw.includes('arch') || raw.includes('manjaro')) return 'arch';
+  if (raw.includes('opensuse') || raw.includes('suse')) return 'opensuse';
+  if (raw.includes('openwrt') || raw.includes('lede')) return 'openwrt';
+  if (raw.includes('kali')) return 'kali';
+  if (raw.includes('freebsd')) return 'freebsd';
+  if (raw.includes('windows')) return 'windows';
+  if (raw.includes('macos') || raw.includes('darwin') || raw.includes('apple')) return 'macos';
+  return 'linux';
+}
+function osIcon(key) {
+  const k = OS_ICONS[key] ? key : 'unknown';
+  const d = OS_ICONS[k];
+  return `<span class="os-ico os-${k}" title="${esc(d.label)}"><svg viewBox="0 0 24 24" aria-hidden="true">${d.svg}</svg></span>`;
 }
 
 /* ------------------------------ 快捷指令包 ------------------------------ */
@@ -324,16 +476,17 @@ function filteredPacks() {
   const packs = state.snippets;
   if (!q) return packs;
   return packs.filter((p) => (p.name || '').toLowerCase().includes(q)
-    || (p.commands || []).some((c) => (c.text || '').toLowerCase().includes(q)));
+    || (p.commands || []).some((c) => (c.text || '').toLowerCase().includes(q) || (c.name || '').toLowerCase().includes(q)));
 }
 
 function renderPacks() {
+  if (state.sideView !== 'packs') return;
   const list = $('#hostList');
   const packs = filteredPacks();
   if (!packs.length) {
     list.innerHTML = state.snippets.length
-      ? '<div class="empty-hosts">没有匹配的指令包</div>'
-      : '<div class="empty-hosts">还没有指令包<br>点右上角 ＋ 新建一个</div>';
+      ? '<div class="empty-panel"><div class="empty-art">🔎</div><b>没有匹配的指令包</b><span>换个昵称或命令再搜一下。</span></div>'
+      : `<div class="empty-panel"><div class="empty-art">⌘</div><b>还没有指令包</b><span>点上方「新建指令包」，把常用命令存进去。<br>之后点一下指令，就会直接在当前终端里执行。</span></div>`;
     return;
   }
   list.innerHTML = packs.map((p) => {
@@ -348,7 +501,8 @@ function renderPacks() {
       </div>
       ${open ? `<div class="pack-body">
         ${(p.commands || []).length ? p.commands.map((c) => `<div class="pack-cmd" data-run-cmd="${esc(c.id)}" data-pack="${esc(p.id)}">
-          <span class="cmd-text">${esc(c.text)}</span>
+          <span class="cmd-text ${c.name ? '' : 'solo'}">${c.name ? `<span class="cmd-name">${esc(c.name)}</span><span class="cmd-sub">${esc(c.text)}</span>` : esc(c.text)}</span>
+          <button class="pack-tool" data-cmd-edit="${esc(c.id)}" data-pack="${esc(p.id)}" title="编辑昵称 / 命令">✎</button>
           <button class="pack-tool" data-cmd-del="${esc(c.id)}" data-pack="${esc(p.id)}" title="删除指令">✕</button>
         </div>`).join('') : '<div class="pack-empty">还没有指令，点下面添加</div>'}
         <button class="pack-add" data-add-cmd="${esc(p.id)}">＋ 添加指令</button>
@@ -370,12 +524,36 @@ async function addPack() {
 async function addCommand(packId) {
   const pack = state.snippets.find((p) => p.id === packId);
   if (!pack) return;
-  const text = await promptBox('添加指令', `添加到「${pack.name}」，执行时会自动回车`, '', '例如：systemctl restart nginx');
-  if (!text) return;
-  pack.commands = pack.commands || [];
-  pack.commands.push({ id: 'c_' + Date.now().toString(36), text });
-  pack.updatedAt = nowIso();
-  persist(); renderPacks(); syncApi.schedule();
+  commandModal(pack, null);
+}
+
+function commandModal(pack, cmd) {
+  const isEdit = !!cmd;
+  openModal(`<h2>${isEdit ? '编辑指令' : '添加指令'}</h2>
+    <div class="sub">昵称会显示在快捷指令列表里；命令本身照旧自动回车执行。</div>
+    <div class="field"><label>昵称（可留空）</label><input id="cmdName" value="${esc(cmd && cmd.name ? cmd.name : '')}" placeholder="例如：重启 Docker" /></div>
+    <div class="field"><label>执行的命令</label><textarea id="cmdText" style="height:92px" placeholder="例如：docker-compose restart">${esc(cmd ? cmd.text : '')}</textarea></div>
+    <div class="modal-actions"><button class="ghost" id="cmdCancel">取消</button><button class="primary" id="cmdSave">${isEdit ? '保存' : '添加'}</button></div>`, (close) => {
+    const save = () => {
+      const name = $('#cmdName').value.trim();
+      const text = $('#cmdText').value.trim();
+      if (!text) return toast('请填写要执行的命令', 'err');
+      pack.commands = pack.commands || [];
+      if (isEdit) {
+        cmd.name = name;
+        cmd.text = text;
+      } else {
+        pack.commands.push({ id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), text, ...(name ? { name } : {}) });
+      }
+      pack.updatedAt = nowIso();
+      persist(); renderPacks(); renderSnippets(); syncApi.schedule();
+      close();
+      toast(isEdit ? '指令已更新' : '指令已添加', 'ok');
+    };
+    $('#cmdCancel').onclick = close;
+    $('#cmdSave').onclick = save;
+    $('#cmdText').onkeydown = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); save(); } };
+  });
 }
 
 function runSnippet(text) {
@@ -403,6 +581,14 @@ $('#hostList').addEventListener('click', async (e) => {
     const pack = state.snippets.find((p) => p.id === run.dataset.pack);
     const cmd = pack && (pack.commands || []).find((c) => c.id === run.dataset.runCmd);
     if (cmd) runSnippet(cmd.text);
+    return;
+  }
+  const editCmd = e.target.closest('[data-cmd-edit]');
+  if (editCmd) {
+    e.stopPropagation();
+    const pack = state.snippets.find((p) => p.id === editCmd.dataset.pack);
+    const cmd = pack && (pack.commands || []).find((c) => c.id === editCmd.dataset.cmdEdit);
+    if (pack && cmd) commandModal(pack, cmd);
     return;
   }
   const add = e.target.closest('[data-add-cmd]');
@@ -438,10 +624,105 @@ $('#hostList').addEventListener('click', async (e) => {
 });
 
 $('#hostList').addEventListener('click', (e) => {
+  if (state.sideView !== 'hosts') return;
+  const clearRecent = e.target.closest('[data-recent-clear]');
+  if (clearRecent) {
+    e.stopPropagation();
+    const h = state.hosts.find((x) => x.id === clearRecent.dataset.recentClear);
+    if (h) { h.lastConnectedAt = ''; persist(); renderHosts(); }
+    return;
+  }
   const more = e.target.closest('[data-more]');
   if (more) { e.stopPropagation(); hostMenu(more.dataset.more, more); return; }
+  const group = e.target.closest('[data-group]');
+  if (group) {
+    activeFilter = group.dataset.group;
+    $('#search').value = activeFilter;
+    renderHosts();
+    return;
+  }
   const item = e.target.closest('[data-host]');
   if (item) { openHostById(item.dataset.host); closeSidebar(); }
+});
+
+function resolveHostSecrets(host) {
+  const out = { ...(host || {}) };
+  if (out.keyId) {
+    const k = (state.keys || []).find((x) => x.id === out.keyId);
+    if (k) {
+      out.privateKey = k.privateKey || '';
+      out.passphrase = k.passphrase || '';
+    }
+  }
+  return out;
+}
+
+/* ------------------------------ 密钥管理 ------------------------------ */
+function renderKeys() {
+  if (state.sideView !== 'keys') return;
+  const list = $('#hostList');
+  const q = activeFilter.trim().toLowerCase();
+  const keys = !q ? (state.keys || []) : (state.keys || []).filter((k) => (k.name || '').toLowerCase().includes(q));
+  if (!keys.length) {
+    list.innerHTML = (state.keys || []).length
+      ? '<div class="empty-panel"><div class="empty-art">🔎</div><b>没有匹配的密钥</b><span>换个名称再搜一下。</span></div>'
+      : `<div class="empty-panel"><div class="empty-art">🔑</div><b>还没有保存的密钥</b><span>点上方「新建密钥」粘贴 OpenSSH / PEM 私钥。<br>之后新建主机时直接选这把钥匙，不用重复粘贴。</span></div>`;
+    return;
+  }
+  list.innerHTML = `<div class="key-list">${keys.map((k) => {
+    const head = String(k.privateKey || '').split('\n')[0] || '私钥';
+    return `<div class="key-row" data-key-row="${esc(k.id)}">
+      <span class="key-ico">🔑</span>
+      <div class="key-main">
+        <div class="key-name">${esc(k.name || '未命名密钥')}</div>
+        <div class="key-sub">${esc(head)} · ${esc(String(k.privateKey || '').length)} 字符</div>
+      </div>
+      <div class="key-actions">
+        <button data-key-edit="${esc(k.id)}" title="编辑">✎</button>
+        <button data-key-del="${esc(k.id)}" title="删除">✕</button>
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function keyModal(key) {
+  const isEdit = !!key;
+  const k = key || { id: 'k_' + Date.now().toString(36), name: '', privateKey: '', passphrase: '', createdAt: nowIso(), updatedAt: nowIso() };
+  openModal(`<h2>${isEdit ? '编辑密钥' : '新建密钥'}</h2>
+    <div class="sub">私钥只保存在本机并随账号同步；主机引用密钥时不会重复保存私钥内容。</div>
+    <div class="field"><label>密钥名称</label><input id="kName" value="${esc(k.name)}" placeholder="例如：阿里云生产机" /></div>
+    <div class="field"><label>私钥内容（OpenSSH / PEM）</label><textarea id="kKey" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----">${esc(k.privateKey)}</textarea></div>
+    <div class="field"><label>私钥口令（可选）</label><input id="kPass" type="password" value="${esc(k.passphrase || '')}" /></div>
+    <div class="modal-actions"><button class="ghost" id="kCancel">取消</button><button class="primary" id="kSave">保存</button></div>`, (close) => {
+    $('#kCancel').onclick = close;
+    $('#kSave').onclick = () => {
+      const name = $('#kName').value.trim();
+      const privateKey = $('#kKey').value.trim();
+      if (!name) return toast('请填写密钥名称', 'err');
+      if (!privateKey) return toast('请粘贴私钥内容', 'err');
+      const item = { ...k, name, privateKey, passphrase: $('#kPass').value, updatedAt: nowIso() };
+      if (isEdit) state.keys = state.keys.map((x) => (x.id === item.id ? item : x));
+      else state.keys.unshift(item);
+      persist(); renderKeys(); renderHosts(); close(); syncApi.schedule();
+      toast(isEdit ? '密钥已更新' : '密钥已保存', 'ok');
+    };
+  });
+}
+
+$('#hostList').addEventListener('click', async (e) => {
+  if (state.sideView !== 'keys') return;
+  const edit = e.target.closest('[data-key-edit]');
+  if (edit) { const k = state.keys.find((x) => x.id === edit.dataset.keyEdit); if (k) keyModal(k); return; }
+  const del = e.target.closest('[data-key-del]');
+  if (del) {
+    const k = state.keys.find((x) => x.id === del.dataset.keyDel);
+    if (!k) return;
+    if (!(await confirmBox('删除密钥', `确定删除「${k.name || '未命名密钥'}」？引用它的主机会改成手动填写私钥。`, '删除'))) return;
+    state.keys = state.keys.filter((x) => x.id !== k.id);
+    state.deletedKeys.push({ id: k.id, updatedAt: nowIso() });
+    persist(); renderKeys(); renderHosts(); syncApi.schedule();
+    toast('密钥已删除');
+  }
 });
 
 function hostMenu(id, anchor) {
@@ -481,11 +762,15 @@ function hostMenu(id, anchor) {
 /* ------------------------------ 主机编辑弹窗 ------------------------------ */
 function hostModal(host) {
   const isNew = !host;
-  const h = host || { id: uid(), name: '', host: '', port: 22, username: '', authType: 'password', password: '', privateKey: '', passphrase: '', group: '', persistent: false };
+  const h = host || { id: uid(), name: '', host: '', port: 22, username: '', authType: 'password', password: '', privateKey: '', passphrase: '', group: '', persistent: false, os: 'auto', detectedOs: '' };
   const showKey = h.authType === 'key';
+  const hasSavedKey = !!(h.keyId && (state.keys || []).some((k) => k.id === h.keyId));
+  const keyOptions = (state.keys || []).map((k) => `<option value="${esc(k.id)}" ${h.keyId === k.id ? 'selected' : ''}>${esc(k.name || '未命名密钥')}</option>`).join('');
+  const osOptions = ['auto', 'ubuntu', 'debian', 'centos', 'rocky', 'almalinux', 'fedora', 'alpine', 'arch', 'opensuse', 'openwrt', 'kali', 'freebsd', 'linux', 'windows', 'macos']
+    .map((k) => `<option value="${k}" ${(h.os || 'auto') === k ? 'selected' : ''}>${k === 'auto' ? '自动识别（连接后按系统显示）' : (OS_ICONS[k] ? OS_ICONS[k].label : k)}</option>`).join('');
   openModal(`
     <h2>${isNew ? '新建主机' : '编辑主机'}</h2>
-    <div class="sub">凭据只保存在本机；登录同步账号后，主机配置会加密同步到你的其他设备。</div>
+    <div class="sub">凭据只保存在本机；登录同步账号后，主机会自动同步到你的其他设备。</div>
     <div class="row2">
       <div class="field"><label>名称</label><input id="fName" value="${esc(h.name)}" placeholder="开发机" /></div>
       <div class="field"><label>分组</label><input id="fGroup" value="${esc(h.group)}" placeholder="默认" /></div>
@@ -494,7 +779,10 @@ function hostModal(host) {
       <div class="field" style="flex:2"><label>主机地址</label><input id="fHost" value="${esc(h.host)}" placeholder="192.168.1.10 或 example.com" /></div>
       <div class="field" style="flex:1"><label>端口</label><input id="fPort" value="${esc(h.port || 22)}" /></div>
     </div>
-    <div class="field"><label>用户名</label><input id="fUser" value="${esc(h.username)}" placeholder="root" /></div>
+    <div class="row2">
+      <div class="field"><label>用户名</label><input id="fUser" value="${esc(h.username)}" placeholder="root" /></div>
+      <div class="field"><label>系统图标</label><select id="fOs">${osOptions}</select></div>
+    </div>
     <div class="field"><label>认证方式</label>
       <div class="seg" id="authSeg">
         <button data-auth="password" class="${showKey ? '' : 'active'}">密码</button>
@@ -503,8 +791,13 @@ function hostModal(host) {
     </div>
     <div id="pwdBox" class="field" ${showKey ? 'hidden' : ''}><label>密码</label><input id="fPwd" type="password" value="${esc(h.password)}" /></div>
     <div id="keyBox" ${showKey ? '' : 'hidden'}>
-      <div class="field"><label>私钥（OpenSSH / PEM，粘贴内容）</label><textarea id="fKey" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----">${esc(h.privateKey)}</textarea></div>
-      <div class="field"><label>私钥口令（可选）</label><input id="fPass" type="password" value="${esc(h.passphrase)}" /></div>
+      <div class="field"><label>使用已保存密钥</label>
+        <select id="fKeySel"><option value="">手动粘贴私钥</option>${keyOptions}</select>
+      </div>
+      <div id="manualKeyBox" ${hasSavedKey ? 'hidden' : ''}>
+        <div class="field"><label>私钥（OpenSSH / PEM，粘贴内容）</label><textarea id="fKey" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----">${esc(h.privateKey)}</textarea></div>
+        <div class="field"><label>私钥口令（可选）</label><input id="fPass" type="password" value="${esc(h.passphrase)}" /></div>
+      </div>
     </div>
     <label class="checkline"><input type="checkbox" id="fPersist" ${h.persistent ? 'checked' : ''} /> 使用 tmux 持久会话（断线/换设备后可接管同一画面）</label>
     <div class="modal-actions">
@@ -514,29 +807,39 @@ function hostModal(host) {
     </div>`, (close) => {
     let auth = h.authType;
     const seg = $('#authSeg');
+    const refreshKeyBox = () => {
+      const sel = $('#fKeySel');
+      $('#manualKeyBox').hidden = !!(sel && sel.value);
+    };
+    if ($('#fKeySel')) $('#fKeySel').onchange = refreshKeyBox;
     seg.onclick = (e) => {
       const b = e.target.closest('[data-auth]'); if (!b) return;
       auth = b.dataset.auth;
       [...seg.children].forEach((x) => x.classList.toggle('active', x.dataset.auth === auth));
       $('#pwdBox').hidden = auth === 'key';
       $('#keyBox').hidden = auth !== 'key';
+      refreshKeyBox();
     };
-    const collect = () => ({
-      id: h.id, name: $('#fName').value.trim(), group: $('#fGroup').value.trim(),
-      host: $('#fHost').value.trim(), port: parseInt($('#fPort').value, 10) || 22,
-      username: $('#fUser').value.trim(), authType: auth,
-      password: auth === 'password' ? $('#fPwd').value : '',
-      privateKey: auth === 'key' ? $('#fKey').value : '',
-      passphrase: auth === 'key' ? $('#fPass').value : '',
-      persistent: $('#fPersist').checked, updatedAt: nowIso()
-    });
+    const collect = () => {
+      const keyId = auth === 'key' && $('#fKeySel') ? $('#fKeySel').value : '';
+      return {
+        id: h.id, name: $('#fName').value.trim(), group: $('#fGroup').value.trim(),
+        host: $('#fHost').value.trim(), port: parseInt($('#fPort').value, 10) || 22,
+        username: $('#fUser').value.trim(), authType: auth, os: $('#fOs').value,
+        keyId,
+        password: auth === 'password' ? $('#fPwd').value : '',
+        privateKey: auth === 'key' && !keyId ? $('#fKey').value : '',
+        passphrase: auth === 'key' && !keyId ? $('#fPass').value : '',
+        persistent: $('#fPersist').checked, updatedAt: nowIso()
+      };
+    };
     $('#mCancel').onclick = close;
     $('#mTest').onclick = async () => {
       const c = collect();
       if (!c.host || !c.username) return toast('请填写地址和用户名', 'err');
       const b = $('#mTest'); b.disabled = true; b.textContent = '连接中…';
       try {
-        const r = await native.testConnection({ ...c, id: 'test-' + c.id });
+        const r = await native.testConnection(resolveHostSecrets({ ...c, id: 'test-' + c.id }));
         toast(`连接成功 · ${r.latency || 0}ms · ${r.banner || 'SSH 2.0'}`, 'ok');
       } catch (err) { toast('连接失败：' + err.message, 'err'); }
       b.disabled = false; b.textContent = '测试连接';
@@ -547,8 +850,8 @@ function hostModal(host) {
       if (!c.username) return toast('请填写用户名', 'err');
       if (!c.name) c.name = c.username + '@' + c.host;
       if (isNew) state.hosts.unshift(c);
-      else state.hosts = state.hosts.map((x) => (x.id === c.id ? c : x));
-      persist(); renderHosts(); close(); syncApi.schedule();
+      else state.hosts = state.hosts.map((x) => (x.id === c.id ? { ...x, ...c } : x));
+      persist(); renderHosts(); renderKeys(); close(); syncApi.schedule();
       toast(isNew ? '主机已添加' : '已保存', 'ok');
       if (isNew) openHostById(c.id);
     };
@@ -668,11 +971,12 @@ async function connectHost(host) {
   }
 
   activateTab(sid);
-  renderHosts();
+  host.lastConnectedAt = nowIso();
+  persist(); renderHosts();
   setStatus(host, '连接中…');
 
   try {
-    await native.connect({ host: { ...host, sid }, cols: term.cols, rows: term.rows });
+    await native.connect({ host: { ...resolveHostSecrets(host), sid }, cols: term.cols, rows: term.rows });
   } catch (e) {
     tab.status = 'error';
     term.write(`\r\n\x1b[31m连接失败：${e.message}\x1b[0m\r\n`);
@@ -681,6 +985,47 @@ async function connectHost(host) {
     renderTabs(); renderHosts();
   }
 }
+
+async function connectLocal() {
+  if (!native.localStart) return toast('当前平台暂不支持本地终端', 'err');
+  const existing = [...tabs.values()].find((t) => t.local);
+  if (existing) { activateTab(existing.sid); return; }
+  const sid = 'l' + ++seq + '_' + Date.now().toString(36);
+  const tab = { sid, hostId: 'local', name: '本地终端', status: 'connecting', local: true, term: null, fit: null, wrap: null, buffer: '', cmd: '' };
+  tabs.set(sid, tab);
+  const wrap = document.createElement('div');
+  wrap.className = 'term-wrap';
+  $('#stage').appendChild(wrap);
+  tab.wrap = wrap;
+  const term = new Terminal({
+    fontSize: state.settings.fontSize, fontFamily: 'JetBrains Mono, Cascadia Mono, Consolas, monospace',
+    cursorBlink: true, scrollback: 8000, convertEol: false, allowProposedApi: true,
+    theme: { background: '#05080b', foreground: '#d7e2ea', cursor: '#3ddc97', selectionBackground: '#1f3a2e' }
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit); term.open(wrap); try { fit.fit(); } catch {}
+  tab.term = term; tab.fit = fit;
+  term.onData((data) => native.localWrite(sid, data));
+  term.onResize(({ cols, rows }) => native.localResize && native.localResize(sid, cols, rows));
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== 'keydown') return true;
+    const key = String(e.key || '').toLowerCase();
+    const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
+    if (ctrl && e.shiftKey && key === 'c') { e.preventDefault(); const s = term.getSelection(); if (s) native.clipboardWrite(s); return false; }
+    if (ctrl && e.shiftKey && key === 'v') { e.preventDefault(); native.clipboardRead().then((t) => { if (t) term.paste(String(t)); }); return false; }
+    if (ctrl && !e.shiftKey && key === 'v') { e.preventDefault(); native.clipboardRead().then((t) => { if (t) term.paste(String(t)); }); return false; }
+    if (ctrl && !e.shiftKey && key === 'c' && term.getSelection()) { e.preventDefault(); native.clipboardWrite(term.getSelection()); return false; }
+    return true;
+  });
+  activateTab(sid);
+  $('#statusHost').textContent = '本地终端';
+  $('#statusText').textContent = '正在启动…';
+  try { await native.localStart(sid); tab.status = 'connected'; $('#statusText').textContent = '已连接'; renderTabs(); }
+  catch (e) { tab.status = 'error'; term.write('\r\n\x1b[31m本地终端启动失败：' + e.message + '\x1b[0m\r\n'); toast('本地终端启动失败：' + e.message, 'err'); }
+}
+
+$('#btnLocalTerminal').hidden = native.platform !== 'desktop';
+$('#btnLocalTerminal').onclick = () => connectLocal();
 
 function activateTab(sid) {
   const tab = tabs.get(sid); if (!tab) return;
@@ -701,7 +1046,7 @@ function activateTab(sid) {
 
 function closeTab(sid) {
   const tab = tabs.get(sid); if (!tab) return;
-  native.close(sid);
+  if (tab.local) native.localClose(sid); else native.close(sid);
   try { tab.term.dispose(); } catch {}
   tab.wrap.remove();
   tabs.delete(sid);
@@ -740,6 +1085,15 @@ native.onEvent((ev) => {
     if (tab) tab.term.write(ev.data);
     return;
   }
+  if (ev.type === 'os') {
+    const host = state.hosts.find((h) => h.id === (tab && tab.hostId));
+    if (host && ev.os) {
+      host.detectedOs = ev.os;
+      if (!host.os || host.os === 'auto') host.os = 'auto';
+      persist(); renderHosts();
+    }
+    return;
+  }
   if (ev.type === 'status') {
     if (tab) {
       tab.status = ev.status;
@@ -748,6 +1102,10 @@ native.onEvent((ev) => {
         setStatus(host, '已连接');
         $('#statusLatency').textContent = ev.latency ? ev.latency + ' ms' : '';
         setTimeout(() => { try { tab.fit.fit(); native.resize(tab.sid, tab.term.cols, tab.term.rows); } catch {} }, 60);
+      } else if (ev.status === 'connected' && tab.local) {
+        $('#statusHost').textContent = '本地终端';
+        $('#statusText').textContent = '已连接';
+        $('#statusLatency').textContent = '';
       }
       if (ev.status === 'closed') setStatus(host, '连接已断开');
       if (ev.status === 'error' && ev.message) { setStatus(host, ev.message); toast(ev.message, 'err'); }
@@ -957,12 +1315,14 @@ function renderInfo(host) {
     <div class="info-row"><span>名称</span><span>${esc(host.name)}</span></div>
     <div class="info-row"><span>地址</span><span>${esc(host.host)}:${esc(host.port || 22)}</span></div>
     <div class="info-row"><span>用户</span><span>${esc(host.username)}</span></div>
+    <div class="info-row"><span>系统</span><span>${esc(OS_ICONS[hostOsKey(host)].label)}</span></div>
     <div class="info-row"><span>认证</span><span>${host.authType === 'key' ? '私钥' : '密码'}</span></div>
     <div class="info-row"><span>会话</span><span>${host.persistent ? 'tmux 持久' : '普通'}</span></div>
     <div class="info-row"><span>本地更新</span><span>${esc(fmtTime(host.updatedAt))}</span></div>`;
 }
 
-$('#btnHistory').onclick = () => {
+const historyBtn = $('#btnHistory');
+if (historyBtn) historyBtn.onclick = () => {
   openModal(`<h2>命令历史</h2><div class="sub">只记录回车执行的命令，最多 500 条，登录同步账号后跨设备共享。</div>
     <div class="file-list" style="max-height:56vh">${state.history.length ? state.history.slice(0, 200).map((h) => `
       <div class="file-row" data-cmd="${esc(h.command)}"><span class="fi">›</span>
@@ -980,7 +1340,8 @@ $('#btnHistory').onclick = () => {
     });
 };
 
-$('#btnTransfers').onclick = () => {
+const transfersBtn = $('#btnTransfers');
+if (transfersBtn) transfersBtn.onclick = () => {
   openModal(`<h2>传输记录</h2><div class="sub">最近 200 条上传/下载记录，登录同步账号后跨设备共享。</div>
     <div class="file-list" style="max-height:56vh">${state.transfers.length ? state.transfers.map((t) => `
       <div class="file-row"><span class="fi">${t.direction === 'up' ? '↑' : '↓'}</span>
@@ -996,7 +1357,7 @@ function renderSnippets() {
   $('#snippetList').innerHTML = packs.length ? packs.map((p) => `
     <div class="group-title">${esc(p.name || '未命名')} · ${(p.commands || []).length}</div>
     ${(p.commands || []).map((c) => `<div class="file-row" data-panel-pack="${esc(p.id)}" data-panel-cmd="${esc(c.id)}">
-      <span class="fi">›</span><span class="fname">${esc(c.text)}</span></div>`).join('')}
+      <span class="fi">›</span><span class="fname-wrap"><span class="fname">${esc(c.name || c.text)}</span>${c.name ? `<span class="fsub">${esc(c.text)}</span>` : ''}</span></div>`).join('')}
   `).join('') : '<div class="empty-hosts">左侧「快捷指令」里新建指令包，点指令就能执行</div>';
 }
 $('#btnAddSnip').onclick = () => {
@@ -1030,6 +1391,7 @@ function settingsModal() {
     <div class="field"><label>同步服务器</label>
       <div class="info-row" style="border:0;padding:0 0 4px"><span>${cfg.url ? esc(cfg.url) : '未配置'}</span><span>${cfg.token ? esc(cfg.username || '已登录') : '未登录'}</span></div>
       <div class="seg"><button id="btnSyncLogin" class="active">${cfg.token ? '更换账号' : '登录同步账号'}</button><button id="btnSyncNow">立即同步</button><button id="btnSyncOut">退出</button></div>
+      <div class="sub" style="margin:8px 0 0">${cfg.token ? '自动同步已开启：改动后自动上传，每 15 秒自动拉取一次；也可以手动点「立即同步」。' : '登录后自动同步，无需手动点。'}</div>
     </div>
     <div class="field"><label>数据</label>
       <div class="seg"><button id="btnExport">导出备份</button><button id="btnImport">导入备份</button><button id="btnWipe" class="danger">清空本地</button></div>
@@ -1047,7 +1409,7 @@ function settingsModal() {
     $('#btnSyncNow').onclick = () => { close(); syncApi.full(); };
     $('#btnSyncOut').onclick = async () => {
       if (!cfg.token) return toast('当前未登录');
-      cfg.token = ''; cfg.username = ''; cfg.serverUpdatedAt = ''; persist(true); syncApi.badge(); close(); toast('已退出同步');
+      cfg.token = ''; cfg.username = ''; cfg.serverUpdatedAt = ''; persist(true); syncApi.stopAuto(); syncApi.badge(); close(); toast('已退出同步');
     };
     $('#btnExport').onclick = async () => {
       const res = await native.exportBackup(JSON.stringify(snapshot(), null, 2));
@@ -1100,7 +1462,8 @@ function openSyncModal(mode = 'login', preset = {}) {
         else await syncApi.login(urlNow, u, p);
         close(); toast(reg ? '注册成功，开始同步' : '登录成功，开始同步', 'ok');
         await syncApi.pull(true); await syncApi.push(); syncApi.badge('ok');
-        renderHosts();
+        syncApi.startAuto();
+        renderSide();
       } catch (e) { toast(e.message, 'err'); b.disabled = false; b.textContent = reg ? '注册并登录' : '登录'; }
     };
   });
@@ -1110,17 +1473,38 @@ function openSyncModal(mode = 'login', preset = {}) {
 function toggleSidebar() { $('#sidebar').classList.toggle('open'); }
 function closeSidebar() { if (window.innerWidth <= 860) $('#sidebar').classList.remove('open'); }
 
-$('#btnAdd').onclick = () => { if (state.sideView === 'packs') addPack(); else hostModal(null); };
-$('#btnWelcomeAdd').onclick = () => hostModal(null);
-$('#btnWelcomeSync').onclick = () => openSyncModal();
+function renderAccount() {
+  const cfg = state.settings.sync || {};
+  const name = cfg.token ? (cfg.username || '已登录') : '未登录';
+  $('#accountName').textContent = name;
+  $('#accountAvatar').textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
+  $('#btnSideSync').disabled = !syncApi.usable();
+}
+
+function showHomeView(view) {
+  activeFilter = '';
+  $('#search').value = '';
+  setSideView(view || state.sideView);
+  $('#welcome').hidden = false;
+  renderSide();
+  closeSidebar();
+}
+
+$('#btnAccount').onclick = () => {
+  if (syncApi.usable()) settingsModal(); else openSyncModal('login');
+};
+$('#btnSideSync').onclick = () => syncApi.full();
+$('#btnWelcomeAdd').onclick = () => {
+  if (state.sideView === 'packs') addPack();
+  else if (state.sideView === 'keys') keyModal(null);
+  else hostModal(null);
+};
 $('#btnSettings').onclick = () => settingsModal();
 $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
-$('.side-tabs').onclick = (e) => {
+$('.side-nav').onclick = (e) => {
   const b = e.target.closest('[data-side]');
   if (!b) return;
-  activeFilter = ''; $('#search').value = '';
-  setSideView(b.dataset.side);
-  renderSide();
+  showHomeView(b.dataset.side);
 };
 
 document.addEventListener('click', (e) => {
@@ -1155,16 +1539,28 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ------------------------------ 初始化 ------------------------------ */
-renderHosts();
+renderSide();
+renderAccount();
 renderTabs();
 syncApi.badge();
-setTimeout(() => { if (state.hosts.length) renderHosts(); }, 0);
+setTimeout(() => renderSide(), 0);
 
 (async () => {
   if (syncApi.usable()) {
     try { await syncApi.pull(true); syncApi.badge('ok'); }
     catch (e) { syncApi.badge('err'); console.warn('同步失败', e.message); }
+    syncApi.startAuto();
   }
 })();
+
+window.addEventListener('focus', () => {
+  if (syncApi.usable() && document.visibilityState === 'visible') {
+    syncApi.pull(true).catch(() => {});
+  }
+});
+window.addEventListener('online', () => { if (syncApi.usable()) syncApi.pull(true).catch(() => {}); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && syncApi.usable()) syncApi.pull(true).catch(() => {});
+});
 
 })();

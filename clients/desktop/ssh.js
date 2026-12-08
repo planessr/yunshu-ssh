@@ -28,6 +28,44 @@ function tmuxSafeName(hostId) {
   return 'yunshu-' + String(hostId || 'host').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
 }
 
+function parseOsText(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (!s) return '';
+  const id = (s.match(/^id\s*=\s*["']?([a-z0-9._-]+)/m) || [])[1] || '';
+  const text = id + ' ' + s;
+  if (text.includes('ubuntu')) return 'ubuntu';
+  if (text.includes('debian') || text.includes('raspbian')) return 'debian';
+  if (text.includes('rocky')) return 'rocky';
+  if (text.includes('almalinux') || text.includes('alma')) return 'almalinux';
+  if (text.includes('centos')) return 'centos';
+  if (text.includes('fedora')) return 'fedora';
+  if (text.includes('alpine')) return 'alpine';
+  if (text.includes('arch') || text.includes('manjaro')) return 'arch';
+  if (text.includes('opensuse') || text.includes('suse')) return 'opensuse';
+  if (text.includes('openwrt') || text.includes('lede')) return 'openwrt';
+  if (text.includes('kali')) return 'kali';
+  if (text.includes('freebsd')) return 'freebsd';
+  if (text.includes('darwin')) return 'macos';
+  if (text.includes('windows')) return 'windows';
+  if (text.includes('linux')) return 'linux';
+  return '';
+}
+
+function detectOs(client, sid, emit) {
+  try {
+    client.exec("sh -lc '(cat /etc/os-release 2>/dev/null; cat /etc/openwrt_release 2>/dev/null; uname -s 2>/dev/null)'", (err, stream) => {
+      if (err || !stream) return;
+      let out = '';
+      stream.on('data', (c) => { out += c.toString('utf8'); });
+      stream.on('close', () => {
+        const os = parseOsText(out);
+        if (os) emit({ type: 'os', sid, os });
+      });
+      stream.stderr && stream.stderr.on('data', () => {});
+    });
+  } catch {}
+}
+
 function startSession(opts, emit) {
   const host = opts.host || {};
   const sid = host.sid || 's' + ++seq;
@@ -64,6 +102,7 @@ function startSession(opts, emit) {
       rec.stream = stream;
       settled = true;
       emit({ type: 'status', sid, status: 'connected', latency: Date.now() - started, terminal: pty.term });
+      detectOs(client, sid, emit);
 
       stream.on('data', (chunk) => emit({ type: 'data', sid, data: chunk.toString('utf8') }));
       stream.stderr && stream.stderr.on('data', (chunk) => emit({ type: 'data', sid, data: chunk.toString('utf8') }));

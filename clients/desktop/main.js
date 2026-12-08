@@ -1,6 +1,8 @@
 const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const { spawn } = require('child_process');
 const ssh = require('./ssh');
 const sftp = require('./sftp');
 
@@ -94,6 +96,40 @@ ipcMain.on('ssh:write', (e, { sid, data }) => ssh.write(sid, data));
 ipcMain.on('ssh:resize', (e, { sid, cols, rows }) => ssh.resize(sid, cols, rows));
 ipcMain.on('ssh:close', (e, { sid }) => ssh.close(sid));
 ipcMain.handle('ssh:test', (e, host) => ssh.testConnection(host));
+
+/* 本地终端：Windows 用 PowerShell，其它平台用 $SHELL */
+const localSessions = new Map();
+ipcMain.handle('local:start', (e, { sid }) => {
+  const isWin = process.platform === 'win32';
+  const shellPath = isWin ? 'powershell.exe' : (process.env.SHELL || '/bin/bash');
+  const shellArgs = isWin ? ['-NoLogo'] : ['-i'];
+  const child = spawn(shellPath, shellArgs, {
+    cwd: os.homedir(),
+    env: { ...process.env, TERM: 'xterm-256color' },
+    windowsHide: true
+  });
+  localSessions.set(sid, child);
+  const push = (data) => emit({ type: 'data', sid, data: String(data) });
+  child.stdout.on('data', push);
+  child.stderr.on('data', push);
+  child.on('error', (err) => emit({ type: 'status', sid, status: 'error', message: '本地终端启动失败：' + err.message }));
+  child.on('close', () => {
+    localSessions.delete(sid);
+    emit({ type: 'status', sid, status: 'closed' });
+  });
+  emit({ type: 'status', sid, status: 'connected', latency: 0 });
+  return { sid };
+});
+ipcMain.on('local:write', (e, { sid, data }) => {
+  const child = localSessions.get(sid);
+  if (child && child.stdin.writable) child.stdin.write(data);
+});
+ipcMain.on('local:resize', () => {});
+ipcMain.on('local:close', (e, { sid }) => {
+  const child = localSessions.get(sid);
+  if (child) { try { child.kill(); } catch {} }
+  localSessions.delete(sid);
+});
 
 ipcMain.handle('sftp:list', (e, { host, dir }) => sftp.list(host, dir));
 ipcMain.handle('sftp:read-text', (e, { host, remote, max }) => sftp.readText(host, remote, max));

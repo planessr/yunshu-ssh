@@ -10,30 +10,37 @@
 <body>
 <div id="app">
   <aside id="sidebar">
-    <header class="brand">
-      <div class="logo">›_</div>
-      <div class="brand-text">
-        <b>云枢 SSH</b>
-        <span id="syncBadge" class="badge off">本地</span>
-      </div>
+    <header class="account-bar">
+      <button class="account-card" id="btnAccount" title="登录 / 账号">
+        <span class="avatar" id="accountAvatar">云</span>
+        <span class="account-text">
+          <b id="accountName">未登录</b>
+          <span id="syncBadge" class="badge off">本地模式</span>
+        </span>
+        <span class="account-caret">⌄</span>
+      </button>
       <button class="icon-btn" id="btnSettings" title="设置">⚙</button>
     </header>
 
-    <div class="side-tabs">
-      <button data-side="hosts" class="active">主机</button>
-      <button data-side="packs">快捷指令</button>
-    </div>
+    <nav class="side-nav">
+      <button data-side="hosts" class="active" title="主机">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><circle cx="7" cy="7.5" r="1"/><circle cx="7" cy="16.5" r="1"/></svg>
+        <span>主机</span>
+      </button>
+      <button data-side="packs" title="快捷指令">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-4 5 4 5"/><path d="M16 7l4 5-4 5"/><path d="M13.5 5l-3 14"/></svg>
+        <span>快捷指令</span>
+      </button>
+      <button data-side="keys" title="密钥管理">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3.2"/><path d="M10.4 10.4L20 20"/><path d="M16.5 16.5l2-2"/><path d="M18.8 18.8l2-2"/></svg>
+        <span>密钥管理</span>
+      </button>
+    </nav>
 
-    <div class="searchbox">
-      <input id="search" placeholder="搜索主机 / 分组" autocomplete="off" />
-      <button class="icon-btn" id="btnAdd" title="新建主机">＋</button>
-    </div>
-
-    <div id="hostList" class="host-list"></div>
+    <div class="side-spacer"></div>
 
     <footer class="side-foot">
-      <button class="ghost" id="btnHistory">命令历史</button>
-      <button class="ghost" id="btnTransfers">传输记录</button>
+      <button class="ghost side-sync-btn" id="btnSideSync" title="立即同步">↻ 立即同步</button>
     </footer>
   </aside>
 
@@ -42,15 +49,22 @@
       <button class="icon-btn only-mobile" id="btnMenu" title="主机列表">☰</button>
     </div>
     <div id="stage" class="stage">
-      <div id="welcome" class="welcome">
-        <div class="welcome-logo">›_</div>
-        <h1>云枢 SSH</h1>
-        <p>本地直连，凭据只存在这台设备上；登录同步账号后，主机、命令历史和传输记录在 Windows 与安卓之间自动同步。</p>
-        <div class="welcome-actions">
-          <button class="primary" id="btnWelcomeAdd">新建第一台主机</button>
-          <button class="ghost" id="btnWelcomeSync">登录同步账号</button>
+      <div id="welcome" class="home">
+        <div class="home-head">
+          <h1 id="homeTitle">主机</h1>
+          <div class="home-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+            <input id="search" placeholder="请输入要搜索的主机、IP 地址或分组" autocomplete="off" />
+            <kbd>⌘ K</kbd>
+          </div>
         </div>
-        <div class="kbd-hint">Ctrl/⌘ + K 快速搜索主机 · Ctrl/⌘ + T 新建标签</div>
+
+        <div id="homeToolbar" class="home-toolbar">
+          <button class="primary add-host-btn" id="btnWelcomeAdd">＋ 添加主机</button>
+          <button class="ghost" id="btnLocalTerminal">▣ 本地终端</button>
+        </div>
+
+        <div id="hostList" class="home-body"></div>
       </div>
     </div>
 

@@ -139,6 +139,58 @@ public class SshBridge {
         ok(req.optString("reqId", ""), new JSONObject().put("sid", sid));
 
         pool.execute(() -> readLoop(sid, c));
+        detectOsAsync(sid, session);
+    }
+
+    private void detectOsAsync(String sid, Session session) {
+        pool.execute(() -> {
+            String raw = session.getServerVersion() == null ? "" : session.getServerVersion();
+            try {
+                ChannelExec exec = (ChannelExec) session.openChannel("exec");
+                exec.setCommand("sh -lc '(cat /etc/os-release 2>/dev/null; cat /etc/openwrt_release 2>/dev/null; uname -s 2>/dev/null)'");
+                InputStream in = exec.getInputStream();
+                exec.connect(5000);
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] b = new byte[2048];
+                int n;
+                while ((n = in.read(b)) > 0) buf.write(b, 0, n);
+                exec.disconnect();
+                raw += "\n" + buf.toString("UTF-8");
+            } catch (Exception ignored) {
+            }
+            String os = parseOs(raw);
+            if (!os.isEmpty()) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("type", "os");
+                    o.put("sid", sid);
+                    o.put("os", os);
+                    emit(o);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private static String parseOs(String raw) {
+        String s = raw == null ? "" : raw.toLowerCase();
+        if (s.isEmpty()) return "";
+        if (s.contains("ubuntu")) return "ubuntu";
+        if (s.contains("debian") || s.contains("raspbian")) return "debian";
+        if (s.contains("rocky")) return "rocky";
+        if (s.contains("almalinux") || s.contains("alma")) return "almalinux";
+        if (s.contains("centos")) return "centos";
+        if (s.contains("fedora")) return "fedora";
+        if (s.contains("alpine")) return "alpine";
+        if (s.contains("arch") || s.contains("manjaro")) return "arch";
+        if (s.contains("opensuse") || s.contains("suse")) return "opensuse";
+        if (s.contains("openwrt") || s.contains("lede")) return "openwrt";
+        if (s.contains("kali")) return "kali";
+        if (s.contains("freebsd")) return "freebsd";
+        if (s.contains("darwin")) return "macos";
+        if (s.contains("windows")) return "windows";
+        if (s.contains("linux")) return "linux";
+        return "";
     }
 
     private Session openSession(JSONObject h) throws Exception {

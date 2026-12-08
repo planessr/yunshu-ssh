@@ -16,6 +16,10 @@ contextBridge.exposeInMainWorld('yunshu', {
 
   connect: (opts) => ipcRenderer.invoke('ssh:connect', opts),
   testConnection: (host) => ipcRenderer.invoke('ssh:test', host),
+  localStart: (sid) => ipcRenderer.invoke('local:start', { sid }),
+  localWrite: (sid, data) => ipcRenderer.send('local:write', { sid, data }),
+  localResize: (sid, cols, rows) => ipcRenderer.send('local:resize', { sid, cols, rows }),
+  localClose: (sid) => ipcRenderer.send('local:close', { sid }),
   write: (sid, data) => ipcRenderer.send('ssh:write', { sid, data }),
   resize: (sid, cols, rows) => ipcRenderer.send('ssh:resize', { sid, cols, rows }),
   close: (sid) => ipcRenderer.send('ssh:close', { sid }),
