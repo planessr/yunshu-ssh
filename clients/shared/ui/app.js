@@ -16,12 +16,20 @@ if (!native) {
 }
 
 /* ------------------------------ 状态 ------------------------------ */
+/** 快捷键栏默认显示：常用编辑键 + 方向键 + 常用组合键 + 文件操作 */
+const DEFAULT_KEYBAR_KEYS = [
+  0, 1, 12, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+  13, 14, 15, 16, 17,
+  18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+  30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+  52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71
+];
 const DEFAULTS = () => ({
   hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [], deletedPacks: [], keys: [], deletedKeys: [], sideView: 'hosts', recent: {}, recentHidden: {},
   deviceId: 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
   settings: {
     fontSize: 10, theme: 'classic', textColor: '', cursorStyle: 'block', scrollback: 1000,
-    heartbeat: 30, backgroundRefresh: true, keybarKeys: [0,1,2,3,4,5,6,7,8,9,10,11],
+    heartbeat: 30, backgroundRefresh: true, keybarKeys: [...DEFAULT_KEYBAR_KEYS],
     sync: { url: '', token: '', username: '', lastSyncAt: '', serverUpdatedAt: '' }
   }
 });
@@ -36,6 +44,12 @@ function load() {
       ...d, ...raw,
       settings: { ...d.settings, ...(raw.settings || {}), sync: { ...d.settings.sync, ...((raw.settings||{}).sync||{}) } }
     };
+    if (!out.settings.keybarV3) {
+      const oldKeys = Array.isArray(raw.settings && raw.settings.keybarKeys) ? raw.settings.keybarKeys : null;
+      const isOldDefault = oldKeys && oldKeys.length === 12 && oldKeys.every((v, i) => Number(v) === i);
+      if (!oldKeys || isOldDefault) out.settings.keybarKeys = [...DEFAULT_KEYBAR_KEYS];
+      out.settings.keybarV3 = true;
+    }
     if (!out.settings.fontScaleV2) {
       const oldFS = [12, 13, 14, 15, 16];
       const newFS = [9, 10, 11, 12, 13];
@@ -93,7 +107,7 @@ function currentKeybarKeys() {
   const raw = state.settings.keybarKeys;
   if (!Array.isArray(raw)) return KEYS.map((_, i) => i);
   const valid = raw.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < KEYS.length);
-  return valid.length ? [...new Set(valid)] : [0,1,2,3,4,5,6,7,8,9,10,11];
+  return valid.length ? [...new Set(valid)] : [...DEFAULT_KEYBAR_KEYS];
 }
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -933,10 +947,14 @@ function openStorageManager() {
 
 function keybarConfigModal() {
   const selected = currentKeybarKeys();
-  const checks = KEYS.map(([label], i) => `<label class="key-option"><input type="checkbox" value="${i}" ${selected.includes(i) ? 'checked' : ''} /><span>${esc(label)}</span></label>`).join('');
+  const groups = ['基础', '方向', 'Ctrl 组合', '符号', '文件操作'];
+  const checks = groups.map((group) => {
+    const items = KEYS.map((k, i) => k.group === group ? `<label class="key-option"><input type="checkbox" value="${i}" ${selected.includes(i) ? 'checked' : ''} /><span>${esc(k.label)}</span></label>` : '').join('');
+    return items ? `<div class="key-group"><div class="key-group-title">${group}</div><div class="key-options">${items}</div></div>` : '';
+  }).join('');
   openModal(`<h2>键盘快捷键栏</h2>
-    <div class="sub">勾选终端连接后显示在键盘上方的按键，左右滑动可以查看全部。</div>
-    <div class="key-options" id="keyOptions">${checks}</div>
+    <div class="sub">勾选终端连接后显示在键盘上方的按键，左右滑动查看全部。Ctrl 是组合键：点亮后再按键盘上的字母或快捷键，只生效一次。</div>
+    <div id="keyOptions">${checks}</div>
     <div class="modal-actions"><button class="ghost" id="kbCancel">取消</button><button class="primary" id="kbSave">保存</button></div>`, (close) => {
     $('#kbCancel').onclick = close;
     $('#kbSave').onclick = () => {
@@ -1203,6 +1221,11 @@ async function connectHost(host) {
   tab.term = term; tab.fit = fit;
 
   term.onData((data) => {
+    // Ctrl 取一次修饰：点亮后，键盘输入的下一个字符也按 Ctrl 组合发送
+    if (keybarCtrl && data.length === 1 && data.charCodeAt(0) >= 32) {
+      data = ctrlSequence({ send: data });
+      clearKeybarCtrl();
+    }
     // 过滤终端对设备属性查询的自动应答，避免把 ESC[>0;276;0c 回显到 shell
     data = data.replace(/\x1b\[[?>=]?[0-9;:]*[Rc]/g, '');
     if (!data) return;
@@ -2271,19 +2294,126 @@ document.addEventListener('click', (e) => {
 
 /* ------------------------------ 移动端快捷键栏 ------------------------------ */
 const KEYS = [
-  ['Esc', '\x1b'], ['Tab', '\t'], ['Ctrl+C', '\x03'], ['Ctrl+D', '\x04'],
-  ['←', '\x1b[D'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['→', '\x1b[C'],
-  ['/', '/'], ['|', '|'], ['~', '~'], ['-', '-']
+  // 基础键
+  { label: 'Esc', send: '\x1b', group: '基础' },
+  { label: 'Tab', send: '\t', group: '基础' },
+  { label: 'Ctrl+C', send: '\x03', group: '基础' },
+  { label: 'Ctrl+D', send: '\x04', group: '基础' },
+  // 方向键（旧索引保持不动）
+  { label: '←', send: '\x1b[D', ctrlSend: '\x1b[1;5D', group: '方向' },
+  { label: '↑', send: '\x1b[A', ctrlSend: '\x1b[1;5A', group: '方向' },
+  { label: '↓', send: '\x1b[B', ctrlSend: '\x1b[1;5B', group: '方向' },
+  { label: '→', send: '\x1b[C', ctrlSend: '\x1b[1;5C', group: '方向' },
+  // 符号
+  { label: '/', send: '/', group: '符号' },
+  { label: '|', send: '|', group: '符号' },
+  { label: '~', send: '~', group: '符号' },
+  { label: '-', send: '-', group: '符号' },
+  // Ctrl 修饰键：点亮后按下一个键即组合
+  { label: 'Ctrl', send: '', kind: 'ctrl', group: '基础' },
+  { label: 'Home', send: '\x1b[H', group: '方向' },
+  { label: 'End', send: '\x1b[F', group: '方向' },
+  { label: 'PgUp', send: '\x1b[5~', group: '方向' },
+  { label: 'PgDn', send: '\x1b[6~', group: '方向' },
+  { label: 'Enter', send: '\r', group: '基础' },
+  // 常用 Ctrl 组合
+  { label: 'Ctrl+L', send: '\x0c', group: 'Ctrl 组合' },
+  { label: 'Ctrl+R', send: '\x12', group: 'Ctrl 组合' },
+  { label: 'Ctrl+Z', send: '\x1a', group: 'Ctrl 组合' },
+  { label: 'Ctrl+A', send: '\x01', group: 'Ctrl 组合' },
+  { label: 'Ctrl+E', send: '\x05', group: 'Ctrl 组合' },
+  { label: 'Ctrl+U', send: '\x15', group: 'Ctrl 组合' },
+  { label: 'Ctrl+K', send: '\x0b', group: 'Ctrl 组合' },
+  { label: 'Ctrl+W', send: '\x17', group: 'Ctrl 组合' },
+  { label: 'Ctrl+B', send: '\x02', ctrlSend: '\x1b[1;5D', group: 'Ctrl 组合' },
+  { label: 'Ctrl+F', send: '\x06', ctrlSend: '\x1b[1;5C', group: 'Ctrl 组合' },
+  { label: 'Ctrl+P', send: '\x10', ctrlSend: '\x1b[1;5A', group: 'Ctrl 组合' },
+  { label: 'Ctrl+N', send: '\x0e', ctrlSend: '\x1b[1;5B', group: 'Ctrl 组合' },
+  // 常用路径符号
+  { label: '.', send: '.', group: '符号' },
+  { label: '_', send: '_', group: '符号' },
+  { label: '*', send: '*', group: '符号' },
+  { label: '&', send: '&', group: '符号' },
+  { label: ';', send: ';', group: '符号' },
+  { label: '=', send: '=', group: '符号' },
+  { label: '(', send: '(', group: '符号' },
+  { label: ')', send: ')', group: '符号' },
+  { label: '[', send: '[', group: '符号' },
+  { label: ']', send: ']', group: '符号' },
+  { label: '{', send: '{', group: '符号' },
+  { label: '}', send: '}', group: '符号' },
+  { label: '"', send: '"', group: '符号' },
+  { label: "'", send: "'", group: '符号' },
+  { label: '$', send: '$', group: '符号' },
+  { label: '!', send: '!', group: '符号' },
+  { label: '?', send: '?', group: '符号' },
+  { label: '@', send: '@', group: '符号' },
+  { label: '#', send: '#', group: '符号' },
+  { label: '%', send: '%', group: '符号' },
+  { label: '^', send: '^', group: '符号' },
+  { label: '\\', send: '\\', group: '符号' },
+  // 文件操作：执行安全只读命令，或插入命令后等用户补路径
+  { label: 'ls', send: 'ls -la\r', kind: 'cmd', group: '文件操作' },
+  { label: 'cd', send: 'cd ', kind: 'cmd', group: '文件操作' },
+  { label: 'pwd', send: 'pwd\r', kind: 'cmd', group: '文件操作' },
+  { label: 'cp', send: 'cp ', kind: 'cmd', group: '文件操作' },
+  { label: 'mv', send: 'mv ', kind: 'cmd', group: '文件操作' },
+  { label: 'rm', send: 'rm -i ', kind: 'cmd', group: '文件操作' },
+  { label: 'mkdir', send: 'mkdir -p ', kind: 'cmd', group: '文件操作' },
+  { label: 'touch', send: 'touch ', kind: 'cmd', group: '文件操作' },
+  { label: 'cat', send: 'cat ', kind: 'cmd', group: '文件操作' },
+  { label: 'tail', send: 'tail -f ', kind: 'cmd', group: '文件操作' },
+  { label: 'find', send: 'find . -name ', kind: 'cmd', group: '文件操作' },
+  { label: 'grep', send: 'grep -R ', kind: 'cmd', group: '文件操作' },
+  { label: 'chmod', send: 'chmod ', kind: 'cmd', group: '文件操作' },
+  { label: 'tar', send: 'tar -czf ', kind: 'cmd', group: '文件操作' },
+  { label: 'less', send: 'less ', kind: 'cmd', group: '文件操作' },
+  { label: 'head', send: 'head -n 20 ', kind: 'cmd', group: '文件操作' },
+  { label: 'vi', send: 'vi ', kind: 'cmd', group: '文件操作' },
+  { label: 'du', send: 'du -sh ', kind: 'cmd', group: '文件操作' },
+  { label: 'ln', send: 'ln -s ', kind: 'cmd', group: '文件操作' },
+  { label: 'df', send: 'df -h\r', kind: 'cmd', group: '文件操作' }
 ];
+
+let keybarCtrl = false;
+function clearKeybarCtrl() {
+  keybarCtrl = false;
+  $('#keybar')?.querySelectorAll('button.on').forEach((b) => b.classList.remove('on'));
+}
+function ctrlSequence(k) {
+  if (k.ctrlSend) return k.ctrlSend;
+  const s = k.send;
+  if (!s || s.length !== 1) return s;
+  const ch = s.toUpperCase();
+  const code = ch.charCodeAt(0);
+  if (code >= 64 && code <= 95) return String.fromCharCode(code - 64);
+  if (s === '?') return '\x7f';
+  if (s === '/') return '\x1f';
+  return s;
+}
 function renderKeybar() {
   const keys = currentKeybarKeys();
-  $('#keybar').innerHTML = keys.map((i) => `<button data-k="${i}">${esc(KEYS[i][0])}</button>`).join('');
+  keybarCtrl = false;
+  $('#keybar').innerHTML = keys.map((i) => {
+    const k = KEYS[i];
+    if (!k) return '';
+    const kind = k.kind || 'key';
+    return `<button data-k="${i}" data-kind="${kind}" title="${esc(k.label)}">${esc(k.label)}</button>`;
+  }).join('');
 }
 renderKeybar();
 $('#keybar').onclick = (e) => {
   const b = e.target.closest('[data-k]'); if (!b) return;
+  const k = KEYS[Number(b.dataset.k)]; if (!k) return;
+  if (k.kind === 'ctrl') {
+    keybarCtrl = !keybarCtrl;
+    b.classList.toggle('on', keybarCtrl);
+    return;
+  }
   const t = activeTab(); if (!t) return;
-  native.write(t.sid, KEYS[Number(b.dataset.k)][1]);
+  let data = keybarCtrl && k.kind !== 'cmd' ? ctrlSequence(k) : k.send;
+  if (keybarCtrl) clearKeybarCtrl();
+  native.write(t.sid, data);
   t.term.focus();
 };
 
