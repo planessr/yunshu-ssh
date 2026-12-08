@@ -9,9 +9,9 @@ SERVICE="yunshu-ssh"
 REPO="planessr/yunshu-ssh"
 BRANCH="main"
 
-msg()  { printf "\033[32m==>\033[0m %s\n" "$*"; }
-warn() { printf "\033[33m[!]\033[0m %s\n" "$*"; }
-die()  { printf "\033[31m[x]\033[0m %s\n" "$*"; exit 1; }
+msg()  { printf "\033[32m==>\033[0m %s\n" "$*" >&2; }
+warn() { printf "\033[33m[!]\033[0m %s\n" "$*" >&2; }
+die()  { printf "\033[31m[x]\033[0m %s\n" "$*" >&2; exit 1; }
 
 # 非 root 自动提权
 if [[ $EUID -ne 0 ]]; then
