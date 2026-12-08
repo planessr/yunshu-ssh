@@ -2632,9 +2632,6 @@ $('#termDock').addEventListener('click', async (e) => {
       persist(); applyTermSettings(); renderTermDock();
       toast('终端配色：' + TERM_THEMES[next].label, 'ok');
     }
-    if (act === 'help') {
-      toast('Ctrl 点亮后按一次组合键；Alt 点亮后按一次；paste 粘贴剪贴板。', 'ok');
-    }
     if (act === 'keyboard') { toggleTermKeyboard(); }
     return;
   }
@@ -2643,7 +2640,6 @@ $('#termDock').addEventListener('click', async (e) => {
     return;
   }
   if (e.target.closest('#termAdd')) { hostModal(null); return; }
-  if (e.target.closest('#termHistory')) { openCommandHistory(); return; }
   if (e.target.closest('#termKbExpand')) { toggleTermKeyboard(true); return; }
   if (e.target.closest('#termKbToggle')) { toggleTermKeyboard(); return; }
   if (e.target.closest('#termHostClose')) {
