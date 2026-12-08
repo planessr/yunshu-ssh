@@ -17,7 +17,7 @@ if (!native) {
 
 /* ------------------------------ 状态 ------------------------------ */
 const DEFAULTS = () => ({
-  hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [], deletedPacks: [], keys: [], deletedKeys: [], sideView: 'hosts',
+  hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [], deletedPacks: [], keys: [], deletedKeys: [], sideView: 'hosts', recent: {}, recentHidden: {},
   deviceId: 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
   settings: { fontSize: 13, sync: { url: '', token: '', username: '', lastSyncAt: '', serverUpdatedAt: '' } }
 });
@@ -36,6 +36,8 @@ function load() {
     if (!Array.isArray(out.deletedPacks)) out.deletedPacks = [];
     out.keys = Array.isArray(out.keys) ? out.keys : [];
     out.deletedKeys = Array.isArray(out.deletedKeys) ? out.deletedKeys : [];
+    out.recent = out.recent && typeof out.recent === 'object' && !Array.isArray(out.recent) ? out.recent : {};
+    out.recentHidden = out.recentHidden && typeof out.recentHidden === 'object' && !Array.isArray(out.recentHidden) ? out.recentHidden : {};
     if (!['hosts', 'packs', 'keys'].includes(out.sideView)) out.sideView = 'hosts';
     return out;
   } catch { return DEFAULTS(); }
@@ -341,7 +343,7 @@ function setSideView(view) {
   $('#homeTitle').textContent = cur[0];
   $('#search').placeholder = cur[1];
   $('#homeToolbar').hidden = false;
-  $('#btnLocalTerminal').hidden = state.sideView !== 'hosts';
+  $('#btnLocalTerminal').hidden = native.platform !== 'desktop' || state.sideView !== 'hosts';
   $('#hostList').className = 'home-body' + (state.sideView === 'keys' ? ' key-list' : '');
   $('#btnWelcomeAdd').innerHTML = state.sideView === 'hosts' ? '＋ 添加主机' : (state.sideView === 'packs' ? '＋ 新建指令包' : '＋ 新建密钥');
   persist();
@@ -351,6 +353,12 @@ function renderSide() {
   if (state.sideView === 'packs') renderPacks();
   else if (state.sideView === 'keys') renderKeys();
   else renderHosts();
+}
+function recentAt(h) {
+  const local = state.recent && state.recent[h.id];
+  if (local) return local;
+  if (state.recentHidden && state.recentHidden[h.id]) return '';
+  return h.lastConnectedAt || '';
 }
 function filteredHosts() {
   const q = activeFilter.trim().toLowerCase();
@@ -374,10 +382,12 @@ function renderHosts() {
     return;
   }
 
-  const recent = [...items].filter((h) => h.lastConnectedAt)
-    .sort((a, b) => String(b.lastConnectedAt).localeCompare(String(a.lastConnectedAt)))
+  const recentRows = items
+    .map((h) => ({ h, at: recentAt(h) }))
+    .filter((x) => x.at)
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)))
     .slice(0, 6);
-  const fallbackRecent = recent.length ? recent : items.slice(0, 6);
+  const recent = recentRows.map((x) => x.h);
   const groupMap = new Map();
   for (const h of items) {
     const g = (h.group || '').trim();
@@ -404,8 +414,8 @@ function renderHosts() {
 
   list.innerHTML = `
     <section>
-      <div class="section-head"><span class="section-title">最近连接</span><span class="section-count">${fallbackRecent.length}</span><span class="spacer"></span></div>
-      <div class="recent-grid">${fallbackRecent.map((h) => hostCard(h, true)).join('')}</div>
+      <div class="section-head"><span class="section-title">最近连接</span><span class="section-count">${recent.length}</span><span class="spacer"></span></div>
+      ${recent.length ? `<div class="recent-grid">${recent.map((h) => hostCard(h, true)).join('')}</div>` : '<div class="empty-recent">连接过的主机会出现在这里，点卡片右上角的 ✕ 可以移除。</div>'}
     </section>
     <section>
       <div class="section-head"><span class="section-title">分组</span><span class="section-count">${groupMap.size}</span><span class="spacer"></span></div>
@@ -628,8 +638,13 @@ $('#hostList').addEventListener('click', (e) => {
   const clearRecent = e.target.closest('[data-recent-clear]');
   if (clearRecent) {
     e.stopPropagation();
-    const h = state.hosts.find((x) => x.id === clearRecent.dataset.recentClear);
-    if (h) { h.lastConnectedAt = ''; persist(); renderHosts(); }
+    const id = clearRecent.dataset.recentClear;
+    if (state.hosts.some((x) => x.id === id)) {
+      if (state.recent) delete state.recent[id];
+      state.recentHidden = state.recentHidden || {};
+      state.recentHidden[id] = nowIso();
+      persist(true); renderHosts();
+    }
     return;
   }
   const more = e.target.closest('[data-more]');
@@ -867,6 +882,13 @@ let seq = 0;
 function activeTab() { return activeSid ? tabs.get(activeSid) : null; }
 function activeHost() { const t = activeTab(); return t ? state.hosts.find((h) => h.id === t.hostId) : null; }
 
+function updateKeybar() {
+  const t = activeTab();
+  const show = !!(t && t.status === 'connected');
+  const bar = $('#keybar');
+  if (bar) bar.hidden = !show;
+}
+
 function openHostById(hostId) {
   const host = state.hosts.find((h) => h.id === hostId);
   if (!host) return;
@@ -971,7 +993,9 @@ async function connectHost(host) {
   }
 
   activateTab(sid);
-  host.lastConnectedAt = nowIso();
+  state.recent = state.recent || {};
+  state.recent[host.id] = nowIso();
+  if (state.recentHidden) delete state.recentHidden[host.id];
   persist(); renderHosts();
   setStatus(host, '连接中…');
 
@@ -1020,7 +1044,7 @@ async function connectLocal() {
   activateTab(sid);
   $('#statusHost').textContent = '本地终端';
   $('#statusText').textContent = '正在启动…';
-  try { await native.localStart(sid); tab.status = 'connected'; $('#statusText').textContent = '已连接'; renderTabs(); }
+  try { await native.localStart(sid); tab.status = 'connected'; $('#statusText').textContent = '已连接'; renderTabs(); updateKeybar(); }
   catch (e) { tab.status = 'error'; term.write('\r\n\x1b[31m本地终端启动失败：' + e.message + '\x1b[0m\r\n'); toast('本地终端启动失败：' + e.message, 'err'); }
 }
 
@@ -1032,6 +1056,7 @@ function activateTab(sid) {
   activeSid = sid;
   for (const t of tabs.values()) t.wrap.classList.toggle('hidden', t.sid !== sid);
   $('#welcome').hidden = true;
+  updateKeybar();
   renderTabs(); renderHosts();
   setTimeout(() => {
     try { tab.fit.fit(); native.resize(sid, tab.term.cols, tab.term.rows); } catch {}
@@ -1056,6 +1081,7 @@ function closeTab(sid) {
     activeSid = null;
     if (next) activateTab(next); else { $('#welcome').hidden = false; $('#statusHost').textContent = '未连接'; $('#statusText').textContent = '就绪'; $('#statusLatency').textContent = ''; }
   }
+  updateKeybar();
   renderTabs(); renderHosts();
 }
 
@@ -1110,6 +1136,7 @@ native.onEvent((ev) => {
       if (ev.status === 'closed') setStatus(host, '连接已断开');
       if (ev.status === 'error' && ev.message) { setStatus(host, ev.message); toast(ev.message, 'err'); }
       renderTabs(); renderHosts();
+      updateKeybar();
     }
   }
   if (ev.type === 'exit' && tab) {
@@ -1486,6 +1513,7 @@ function showHomeView(view) {
   $('#search').value = '';
   setSideView(view || state.sideView);
   $('#welcome').hidden = false;
+  updateKeybar();
   renderSide();
   closeSidebar();
 }
