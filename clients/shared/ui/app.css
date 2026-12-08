@@ -535,6 +535,22 @@ button { cursor: pointer; }
   }
   .set-switch.on { background: #10b981; }
   .set-switch.on::after { transform: translateX(16px); background: #fff; }
+  .sync-now-row.busy { background: rgba(59,130,246,.06); }
+  .sync-now-row.ok { background: rgba(16,185,129,.06); }
+  .sync-now-row.err { background: rgba(240,116,95,.06); }
+  .sync-spin {
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid rgba(255,255,255,.32); border-top-color: #fff;
+    animation: syncSpin .7s linear infinite;
+  }
+  .sync-check, .sync-x {
+    display: inline-block; line-height: 1; font-size: 18px; font-weight: 700;
+    animation: syncPop .26s ease-out;
+  }
+  .sync-check { color: #fff; }
+  .sync-x { color: #fff; font-size: 17px; }
+  @keyframes syncSpin { to { transform: rotate(360deg); } }
+  @keyframes syncPop { from { transform: scale(.6); opacity: .4; } to { transform: scale(1); opacity: 1; } }
 
   .fs-picker { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 9px 8px; border-bottom: 1px solid #192129; }
   .fs-picker button { height: 36px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #e8f0f6; }

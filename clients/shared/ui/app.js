@@ -174,6 +174,7 @@ function promptBox(title, label, value = '', placeholder = '') {
 
 /* ------------------------------ 同步 ------------------------------ */
 const syncApi = {
+  manualStatus: 'idle',
   get cfg() { return state.settings.sync; },
   baseUrl() { return BUILTIN_SYNC_URL || this.cfg.url; },
   usable() { return !!(this.baseUrl() && this.cfg.token); },
@@ -235,8 +236,8 @@ const syncApi = {
     persist(true); this.badge('ok');
   },
   schedule() {
-    if (!this.usable()) return;
     clearTimeout(this._t);
+    if (!this.usable() || this.cfg.auto === false) return;
     this._t = setTimeout(() => { this.push().catch((e) => { this.badge('err'); console.warn(e.message); }); }, 1500);
   },
   /** 自动同步：启动后每 15 秒拉一次，回到前台/恢复联网立即拉；手动按钮仍然保留 */
@@ -253,16 +254,50 @@ const syncApi = {
   stopAuto() {
     if (this._poll) clearInterval(this._poll);
     this._poll = null;
+    clearTimeout(this._t);
+    this._t = null;
+  },
+  setManualStatus(status) {
+    this.manualStatus = status;
+    clearTimeout(this._manualTimer);
+    if (status === 'ok' || status === 'err') {
+      this._manualTimer = setTimeout(() => {
+        this.manualStatus = 'idle';
+        this.refreshManualUI();
+      }, 2600);
+    }
+    this.refreshManualUI();
+  },
+  refreshManualUI() {
+    renderAccount();
+    if (mobilePage === 'account') {
+      const body = $('#accountBody');
+      const top = body ? body.scrollTop : 0;
+      renderAccountPage();
+      if (body) body.scrollTop = top;
+    }
   },
   async full() {
-    if (!this.usable()) { openSyncModal(); return; }
+    if (!this.usable()) { openSyncModal(); return false; }
+    if (this._manualBusy) return false;
+    this._manualBusy = true;
+    this.setManualStatus('busy');
     try {
       this.badge('busy');
       await this.pull(true);
       await this.push();
       this.badge('ok');
+      this.setManualStatus('ok');
       toast('同步完成', 'ok');
-    } catch (e) { this.badge('err'); toast(e.message, 'err'); }
+      return true;
+    } catch (e) {
+      this.badge('err');
+      this.setManualStatus('err');
+      toast(e.message, 'err');
+      return false;
+    } finally {
+      this._manualBusy = false;
+    }
   },
   badge(mode) {
     const el = $('#syncBadge');
@@ -984,7 +1019,7 @@ function hostModal(host) {
     .map((k) => `<option value="${k}" ${(h.os || 'auto') === k ? 'selected' : ''}>${k === 'auto' ? '自动识别（连接后按系统显示）' : (OS_ICONS[k] ? OS_ICONS[k].label : k)}</option>`).join('');
   openModal(`
     <h2>${isNew ? '新建主机' : '编辑主机'}</h2>
-    <div class="sub">凭据只保存在本机；登录同步账号后，主机会自动同步到你的其他设备。</div>
+    <div class="sub">凭据只保存在本机；登录同步账号并开启自动同步后，主机会同步到你的其他设备。</div>
     <div class="row2">
       <div class="field"><label>名称</label><input id="fName" value="${esc(h.name)}" placeholder="开发机" /></div>
       <div class="field"><label>分组</label><input id="fGroup" value="${esc(h.group)}" placeholder="默认" /></div>
@@ -1744,7 +1779,7 @@ function settingsModal() {
     <div class="field"><label>同步服务器</label>
       <div class="info-row" style="border:0;padding:0 0 4px"><span>${cfg.url ? esc(cfg.url) : '未配置'}</span><span>${cfg.token ? esc(cfg.username || '已登录') : '未登录'}</span></div>
       <div class="seg"><button id="btnSyncLogin" class="active">${cfg.token ? '更换账号' : '登录同步账号'}</button><button id="btnSyncNow">立即同步</button><button id="btnSyncOut">退出</button></div>
-      <div class="sub" style="margin:8px 0 0">${cfg.token ? (cfg.auto === false ? '自动同步已关闭，可随时点「立即同步」手动拉取。' : '自动同步已开启：改动后自动上传，每 15 秒自动拉取一次；也可以手动点「立即同步」。') : '登录后自动同步，无需手动点。'}</div>
+      <div class="sub" style="margin:8px 0 0">${cfg.token ? (cfg.auto === false ? '自动同步已关闭：不会自动上传或拉取，可点下方「立即同步」手动完成一次。' : '自动同步已开启：改动后自动上传，每 15 秒自动拉取一次；也可以手动点「立即同步」。') : '登录后可开启自动同步，也可以随时手动同步。'}</div>
     </div>
     <div class="field"><label>数据</label>
       <div class="seg"><button id="btnExport">导出备份</button><button id="btnImport">导入备份</button><button id="btnWipe" class="danger">清空本地</button></div>
@@ -1880,6 +1915,12 @@ function renderAccountPage() {
   const crown = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l4 3 4-6 4 6 4-3-2 10H6z"/></svg>`;
   const row = (label, value) => `<div class="acct-usage-row"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
   const planClass = a.isPro ? 'pro' : 'free';
+  const autoOn = state.settings.sync.auto !== false;
+  const ms = syncApi.manualStatus || 'idle';
+  const msClass = ms === 'busy' ? 'busy' : ms === 'ok' ? 'ok' : ms === 'err' ? 'err' : '';
+  const msIcoClass = ms === 'ok' ? 'green' : ms === 'err' ? 'coral' : 'blue';
+  const msIco = ms === 'busy' ? '<span class="sync-spin"></span>' : ms === 'ok' ? '<span class="sync-check">✓</span>' : ms === 'err' ? '<span class="sync-x">✕</span>' : '⇅';
+  const msText = ms === 'busy' ? '正在同步，请稍候…' : ms === 'ok' ? '同步成功，已拉取并上传' : ms === 'err' ? '同步失败，请检查网络或账号' : '同步一次：先拉取云端，再上传本地';
   body.innerHTML = `
     <div class="acct-hero">${avatar}</div>
     <section class="acct-card">
@@ -1903,8 +1944,13 @@ function renderAccountPage() {
     <div class="acct-card acct-links">
       <button class="settings-row" data-acct="sync">
         <span class="set-ico green">⟳</span>
-        <span class="set-main"><b>自动同步</b><span>${(state.settings.sync.auto !== false) ? '已开启，改动自动上传，每 15 秒拉取一次' : '已关闭，需要手动同步'}</span></span>
-        <span class="set-switch ${(state.settings.sync.auto !== false) ? 'on' : ''}"></span>
+        <span class="set-main"><b>自动同步</b><span>${autoOn ? '已开启，改动自动上传，每 15 秒拉取一次' : '已关闭，自动上传和拉取都已停止，请用下方手动同步'}</span></span>
+        <span class="set-switch ${autoOn ? 'on' : ''}"></span>
+      </button>
+      <button class="settings-row sync-now-row ${msClass}" data-acct="syncnow" ${ms === 'busy' ? 'aria-busy="true"' : ''}>
+        <span class="set-ico ${msIcoClass}">${msIco}</span>
+        <span class="set-main"><b>手动同步</b><span>${msText}</span></span>
+        <span class="set-chev">${ms === 'busy' ? '' : '›'}</span>
       </button>
       <button class="settings-row" data-acct="devices">
         <span class="set-ico blue">▤</span>
@@ -2192,15 +2238,24 @@ $('#accountBody').addEventListener('click', (e) => {
   const act = btn.dataset.acct;
   if (act === 'renew') return planModal(true);
   if (act === 'plans') return planModal(false);
+  if (act === 'syncnow') {
+    if (syncApi._manualBusy) return;
+    syncApi.full();
+    return;
+  }
   if (act === 'sync') {
     const cfg = state.settings.sync;
     cfg.auto = cfg.auto === false;
     persist();
-    if (cfg.auto) { syncApi.startAuto(); syncApi.pull(true).catch(() => {}); }
-    else syncApi.stopAuto();
+    if (cfg.auto) {
+      syncApi.startAuto();
+      syncApi.pull(true).then(() => syncApi.push()).catch(() => {});
+    } else {
+      syncApi.stopAuto();
+    }
     syncApi.badge();
     renderAccountPage();
-    toast(cfg.auto ? '自动同步已开启' : '自动同步已关闭', 'ok');
+    toast(cfg.auto ? '自动同步已开启' : '自动同步已关闭，已停止自动上传和拉取', 'ok');
     return;
   }
   if (act === 'devices') return deviceManagerModal();
