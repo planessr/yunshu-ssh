@@ -93,16 +93,11 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        // 页面优先处理返回：弹窗 → 侧栏 → 设置/账户 → 终端 → 连接/我的 → 主机页 → 控制台
         web.evaluateJavascript(
-                "(function(){var s=document.getElementById('sidebar');" +
-                "if(s&&s.classList.contains('open')){s.classList.remove('open');return 'x';}" +
-                "var p=document.getElementById('sidePanel');" +
-                "if(p&&p.classList.contains('open')){document.getElementById('btnClosePanel').click();return 'x';}" +
-                "var m=document.getElementById('modalRoot');" +
-                "if(m&&!m.hidden){document.querySelector('#modalRoot .modal-mask').click();return 'x';}" +
-                "return 'y';})()",
+                "(window.YunshuBack ? window.YunshuBack() : 'exit')",
                 value -> {
-                    if (value != null && value.contains("y")) moveTaskToBack(true);
+                    if (value != null && value.contains("exit")) moveTaskToBack(true);
                 });
     }
 

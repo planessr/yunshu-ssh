@@ -615,6 +615,12 @@ app.get('/api/account/devices', requireAuth, (req, res) => {
   }
   res.json([...map.values()]);
 });
+app.post('/api/account/devices/delete-others', requireAuth, (req, res) => {
+  const keep = String((req.body || {}).except || '');
+  db.run('DELETE FROM auth_sessions WHERE user_id = ? AND device_id <> ?', req.user.id, keep);
+  db.run('DELETE FROM devices WHERE user_id = ? AND id <> ?', req.user.id, keep);
+  res.json({ ok: true });
+});
 app.delete('/api/account/devices/:id', requireAuth, (req, res) => {
   const id = String(req.params.id || '');
   db.run('DELETE FROM auth_sessions WHERE user_id = ? AND device_id = ?', req.user.id, id);

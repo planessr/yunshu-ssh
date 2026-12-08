@@ -744,3 +744,20 @@ button { cursor: pointer; }
   .account-page .settings-head { flex: 0 0 46px; }
   .account-page .account-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 0 20px; }
 }
+
+@media (max-width: 860px) {
+  .conn-online { color: #3ddc97; font-style: normal; font-size: 9px; }
+}
+
+@media (max-width: 860px) {
+  .dev-del.current { border-color: rgba(244,63,94,.42); color: #ff8a8a; }
+  .ghost:disabled { opacity: .45; }
+}
+
+@media (max-width: 860px) {
+  .conn-name { display: flex; align-items: center; gap: 6px; }
+  .conn-dot {
+    width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%;
+    background: #3ddc97; box-shadow: 0 0 0 2px rgba(61,220,151,.12), 0 0 8px rgba(61,220,151,.7);
+  }
+}

@@ -228,7 +228,7 @@ const syncApi = {
   /** 自动同步：启动后每 15 秒拉一次，回到前台/恢复联网立即拉；手动按钮仍然保留 */
   startAuto() {
     this.stopAuto();
-    if (!this.usable()) return;
+    if (!this.usable() || this.cfg.auto === false) return;
     const tick = () => {
       if (document.visibilityState !== 'visible') return;
       this.pull(true).catch((e) => { this.badge('err'); console.warn('自动同步失败', e.message); });
@@ -261,6 +261,7 @@ const syncApi = {
     const side = $('#btnSideSync'); if (side) side.disabled = false;
     if (mode === 'busy') { el.className = 'badge'; el.textContent = '同步中…'; renderAccount(); return; }
     if (mode === 'err') { el.className = 'badge warn'; el.textContent = '同步异常'; renderAccount(); return; }
+    if (this.cfg.auto === false) { el.className = 'badge off'; el.textContent = '手动同步'; renderAccount(); return; }
     el.className = 'badge on'; el.textContent = '自动同步';
     renderAccount();
   }
@@ -1056,6 +1057,7 @@ let activeSid = null;
 const openTabs = new Set(); // hostId 集合（用于侧栏高亮）
 let seq = 0;
 let mobilePage = 'control';
+let mobilePreviousPage = null;
 const isMobile = () => window.innerWidth <= 860;
 
 function activeTab() { return activeSid ? tabs.get(activeSid) : null; }
@@ -1095,6 +1097,7 @@ function updateMobileChrome() {
 function showMobilePage(page) {
   if (!isMobile()) return;
   if (page === 'terminal' && !activeTab()) page = 'control';
+  if (page === 'terminal' && mobilePage !== 'terminal') mobilePreviousPage = mobilePage;
   mobilePage = page;
   for (const t of tabs.values()) t.wrap.classList.toggle('hidden', page !== 'terminal' || t.sid !== activeSid);
   $('#welcome').hidden = !['hosts', 'packs', 'keys'].includes(page);
@@ -1139,10 +1142,11 @@ function renderMobileConnect() {
   list.innerHTML = rows.map(({ h }) => {
     const os = hostOsKey(h);
     const label = (OS_ICONS[os] ? OS_ICONS[os].label : 'Linux').toLowerCase();
-    return `<div class="conn-card" data-conn-host="${esc(h.id)}">
+    const online = [...tabs.values()].some((t) => t.hostId === h.id && t.status === 'connected');
+  return `<div class="conn-card" data-conn-host="${esc(h.id)}">
       ${osIcon(os)}
       <div class="conn-main">
-        <div class="conn-name">${esc(h.name || h.host)}</div>
+        <div class="conn-name">${online ? '<span class="conn-dot" title="在线"></span>' : ''}${esc(h.name || h.host)}</div>
         <div class="conn-sub">ssh ${esc(h.username || 'root')} ${esc(label)}</div>
       </div>
       <button class="conn-clear" data-conn-clear="${esc(h.id)}" title="从历史连接移除">✕</button>
@@ -1333,7 +1337,10 @@ $('#btnLocalTerminal').onclick = () => connectLocal();
 function activateTab(sid) {
   const tab = tabs.get(sid); if (!tab) return;
   activeSid = sid;
-  if (isMobile()) mobilePage = 'terminal';
+  if (isMobile()) {
+    if (mobilePage !== 'terminal') mobilePreviousPage = mobilePage;
+    mobilePage = 'terminal';
+  }
   for (const t of tabs.values()) t.wrap.classList.toggle('hidden', t.sid !== sid);
   $('#welcome').hidden = true;
   updateMobileChrome();
@@ -1419,7 +1426,7 @@ native.onEvent((ev) => {
       if (ev.status === 'closed') setStatus(host, '连接已断开');
       if (ev.status === 'error' && ev.message) { setStatus(host, ev.message); toast(ev.message, 'err'); }
       renderTabs(); renderHosts(); updateKeybar(); updateMobileChrome();
-      updateKeybar();
+      if (mobilePage === 'connect') renderMobileConnect();
     }
   }
   if (ev.type === 'exit' && tab) {
@@ -1701,7 +1708,7 @@ function settingsModal() {
     <div class="field"><label>同步服务器</label>
       <div class="info-row" style="border:0;padding:0 0 4px"><span>${cfg.url ? esc(cfg.url) : '未配置'}</span><span>${cfg.token ? esc(cfg.username || '已登录') : '未登录'}</span></div>
       <div class="seg"><button id="btnSyncLogin" class="active">${cfg.token ? '更换账号' : '登录同步账号'}</button><button id="btnSyncNow">立即同步</button><button id="btnSyncOut">退出</button></div>
-      <div class="sub" style="margin:8px 0 0">${cfg.token ? '自动同步已开启：改动后自动上传，每 15 秒自动拉取一次；也可以手动点「立即同步」。' : '登录后自动同步，无需手动点。'}</div>
+      <div class="sub" style="margin:8px 0 0">${cfg.token ? (cfg.auto === false ? '自动同步已关闭，可随时点「立即同步」手动拉取。' : '自动同步已开启：改动后自动上传，每 15 秒自动拉取一次；也可以手动点「立即同步」。') : '登录后自动同步，无需手动点。'}</div>
     </div>
     <div class="field"><label>数据</label>
       <div class="seg"><button id="btnExport">导出备份</button><button id="btnImport">导入备份</button><button id="btnWipe" class="danger">清空本地</button></div>
@@ -1858,6 +1865,11 @@ function renderAccountPage() {
       <button class="acct-wide" data-acct="plans">查看套餐</button>
     </section>
     <div class="acct-card acct-links">
+      <button class="settings-row" data-acct="sync">
+        <span class="set-ico green">⟳</span>
+        <span class="set-main"><b>自动同步</b><span>${(state.settings.sync.auto !== false) ? '已开启，改动自动上传，每 15 秒拉取一次' : '已关闭，需要手动同步'}</span></span>
+        <span class="set-switch ${(state.settings.sync.auto !== false) ? 'on' : ''}"></span>
+      </button>
       <button class="settings-row" data-acct="devices">
         <span class="set-ico blue">▤</span>
         <span class="set-main"><b>设备管理</b><span>管理当前账号登录过的设备</span></span>
@@ -1960,6 +1972,7 @@ async function deviceManagerModal() {
   if (!rows.some((d) => d.current || d.id === state.deviceId)) {
     rows.unshift({ id: state.deviceId, name: '当前设备', platform: native.platform, lastSeen: nowIso(), online: 1, current: true });
   }
+  const others = rows.filter((d) => !(d.current || d.id === state.deviceId));
   const list = rows.map((d) => {
     const current = d.current || d.id === state.deviceId;
     const online = d.online || d.current;
@@ -1968,26 +1981,54 @@ async function deviceManagerModal() {
       <span class="dev-main"><b>${esc(deviceTitle(d))}${current ? ' <i class="dev-current">当前</i>' : ''}</b>
         <span>${online ? '<em class="dev-online">在线</em>' : '最近在线'} · ${esc(fmtTime(d.lastSeen || d.last_seen) || '未知时间')}</span>
       </span>
-      ${current ? '' : `<button class="dev-del" data-device-del="${esc(d.id)}">移除</button>`}
+      <button class="dev-del${current ? ' current' : ''}" data-device-del="${esc(d.id)}">${current ? '删除本机' : '删除'}</button>
     </div>`;
   }).join('');
   openModal(`<h2>设备管理</h2>
-    <div class="sub">这里显示当前同步账号登录过的设备。移除后该设备需要重新登录。</div>
+    <div class="sub">可以选择删除本机，或删除其他已登录设备。删除本机后需要重新登录；删除其他设备后，它们需要重新登录。</div>
     <div class="dev-list" id="devList">${list || '<div class="sub">暂无登录设备</div>'}</div>
-    <div class="modal-actions"><button class="primary" id="devClose">关闭</button></div>`, (close) => {
+    <div class="modal-actions">
+      <button class="ghost danger" id="devDelOthers" ${others.length ? '' : 'disabled'}>删除其他设备</button>
+      <button class="primary" id="devClose">关闭</button>
+    </div>`, (close) => {
     $('#devClose').onclick = close;
     const box = $('#devList');
     if (box) box.onclick = async (e) => {
       const btn = e.target.closest('[data-device-del]');
       if (!btn) return;
       const id = btn.dataset.deviceDel;
-      if (!(await confirmBox('移除设备', '移除后该设备上的同步登录会失效，需要重新登录。', '移除'))) return;
+      const isCurrent = id === state.deviceId;
+      if (!(await confirmBox(isCurrent ? '删除本机' : '删除设备',
+        isCurrent ? '删除本机后，本机会退出同步登录，本地主机配置保留。' : '删除后该设备上的同步登录会失效，需要重新登录。',
+        isCurrent ? '删除本机' : '删除'))) return;
       try {
-        const base = result.source === 'account' ? '/api/account/devices/' : '/api/devices/';
-        await syncApi.request(base + encodeURIComponent(id), 'DELETE');
-        toast('设备已移除', 'ok');
-        deviceManagerModal();
-      } catch (err) { toast('移除失败：' + err.message, 'err'); }
+        if (result.source === 'account') {
+          await syncApi.request('/api/account/devices/' + encodeURIComponent(id), 'DELETE');
+        } else if (!isCurrent) {
+          await syncApi.request('/api/devices/' + encodeURIComponent(id), 'DELETE');
+        }
+        if (isCurrent) {
+          close(); clearSyncLogin(); showMobilePage('me');
+          toast('本机已退出同步登录', 'ok');
+          return;
+        }
+        close(); toast('设备已删除', 'ok'); deviceManagerModal();
+      } catch (err) { toast('删除失败：' + err.message, 'err'); }
+    };
+    const bulk = $('#devDelOthers');
+    if (bulk) bulk.onclick = async () => {
+      if (!others.length) return;
+      if (!(await confirmBox('删除其他设备', `将删除 ${others.length} 台其他设备上的同步登录，它们需要重新登录。`, '删除其他设备'))) return;
+      try {
+        if (result.source === 'account') {
+          await syncApi.request('/api/account/devices/delete-others', 'POST', { except: state.deviceId });
+        } else {
+          for (const d of others) {
+            await syncApi.request('/api/devices/' + encodeURIComponent(d.id), 'DELETE');
+          }
+        }
+        close(); toast('其他设备已删除', 'ok'); deviceManagerModal();
+      } catch (err) { toast('删除失败：' + err.message, 'err'); }
     };
   });
 }
@@ -2048,13 +2089,17 @@ function deleteAccountModal() {
   });
 }
 
+function clearSyncLogin() {
+  const cfg = state.settings.sync;
+  cfg.token = ''; cfg.username = ''; cfg.serverUpdatedAt = ''; cfg.account = null; cfg.accountError = '';
+  persist(true); syncApi.stopAuto(); syncApi.badge();
+}
+
 async function logoutAccount() {
   if (!syncApi.usable()) return toast('当前未登录');
   if (!(await confirmBox('退出登录', '退出后本机同步登录失效，本地主机配置仍然保留。', '退出登录'))) return;
   try { await syncApi.request('/api/logout', 'POST', {}); } catch {}
-  const cfg = state.settings.sync;
-  cfg.token = ''; cfg.username = ''; cfg.serverUpdatedAt = ''; cfg.account = null; cfg.accountError = '';
-  persist(true); syncApi.stopAuto(); syncApi.badge();
+  clearSyncLogin();
   showMobilePage('me');
   toast('已退出登录');
 }
@@ -2111,6 +2156,17 @@ $('#accountBody').addEventListener('click', (e) => {
   const act = btn.dataset.acct;
   if (act === 'renew') return planModal(true);
   if (act === 'plans') return planModal(false);
+  if (act === 'sync') {
+    const cfg = state.settings.sync;
+    cfg.auto = cfg.auto === false;
+    persist();
+    if (cfg.auto) { syncApi.startAuto(); syncApi.pull(true).catch(() => {}); }
+    else syncApi.stopAuto();
+    syncApi.badge();
+    renderAccountPage();
+    toast(cfg.auto ? '自动同步已开启' : '自动同步已关闭', 'ok');
+    return;
+  }
   if (act === 'devices') return deviceManagerModal();
   if (act === 'password') return changePasswordModal();
   if (act === 'logout') return logoutAccount();
@@ -2165,6 +2221,26 @@ $('#settingsBody').addEventListener('click', (e) => {
   }
   if (act === 'storage') return openStorageManager();
 });
+/* 安卓返回键：先关弹窗/侧栏，再按移动端层级返回，只有控制台首页才退到桌面 */
+window.YunshuBack = function () {
+  if (!$('#modalRoot').hidden) { closeModal(); return 'handled'; }
+  const side = $('#sidePanel');
+  if (side && side.classList.contains('open')) { side.classList.remove('open'); return 'handled'; }
+  const sidebar = $('#sidebar');
+  if (sidebar && sidebar.classList.contains('open')) { sidebar.classList.remove('open'); return 'handled'; }
+  if (!isMobile()) return 'exit';
+  if (mobilePage === 'settings' || mobilePage === 'account') { showMobilePage('me'); return 'handled'; }
+  if (mobilePage === 'terminal') {
+    const back = mobilePreviousPage || 'connect';
+    mobilePreviousPage = null;
+    showMobilePage(back);
+    return 'handled';
+  }
+  if (mobilePage === 'connect' || mobilePage === 'me') { showMobilePage('control'); return 'handled'; }
+  if (['hosts', 'packs', 'keys'].includes(mobilePage)) { showMobilePage('control'); return 'handled'; }
+  return 'exit';
+};
+
 $('#btnMobileBack').onclick = () => showMobilePage('control');
 document.querySelectorAll('[data-mobile-side]').forEach((b) => {
   b.onclick = () => showMobilePage(b.dataset.mobileSide);
