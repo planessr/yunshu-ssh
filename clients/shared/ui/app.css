@@ -585,3 +585,75 @@ button { cursor: pointer; }
   .section-head .section-title { font-size: 11.5px; }
   .host-card { min-height: 54px; }
 }
+
+@media (max-width: 860px) {
+  .set-ico.white { background: #1a232c; }
+  .color-dot { display: block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35); }
+
+  /* 再缩小一档：整体字号约 12px，次要文字约 10.5px */
+  .mp-title { font-size: 18px; margin-bottom: 10px; }
+  .vault-pill { height: 34px; padding: 0 12px; font-size: 12px; gap: 7px; }
+  .vault-pill svg { width: 14px; height: 14px; }
+  .vault-pill .vault-caret { font-size: 10px; }
+
+  .mp-row { min-height: 47px; font-size: 12px; gap: 9px; padding: 6px 11px; }
+  .mp-ico { width: 28px; height: 28px; flex-basis: 28px; border-radius: 8px; }
+  .mp-ico svg { width: 16px; height: 16px; }
+  .mp-count { font-size: 10px; }
+  .mp-chev { font-size: 16px; }
+
+  .conn-name { font-size: 12px; }
+  .conn-sub { font-size: 10px; }
+  .conn-card { min-height: 53px; gap: 10px; border-radius: 11px; }
+  .conn-card .os-ico { width: 30px; height: 30px; flex-basis: 30px; }
+  .conn-card .os-ico svg { width: 25px; height: 25px; }
+  .conn-clear { width: 28px; height: 28px; flex-basis: 28px; font-size: 14px; border-radius: 7px; }
+  .quick-connect input { height: 38px; font-size: 11px; padding: 0 14px; }
+  .mp-section-title { font-size: 11px; }
+
+  .me-account .avatar { width: 42px; height: 42px; flex-basis: 42px; }
+  .me-main b { font-size: 13px; }
+  .me-main span { font-size: 10px; }
+  .me-badge { height: 16px; font-size: 9px; padding: 0 7px; }
+
+  .mobile-nav button { font-size: 9.5px; gap: 1px; }
+  .mobile-nav button svg { width: 20px; height: 20px; }
+  .toast { font-size: 11px; padding: 7px 11px; }
+
+  .home-head h1 { font-size: 15px; }
+  .home-toolbar .primary, .home-toolbar .ghost { height: 28px; font-size: 11px; }
+  .home-search { height: 33px; }
+  .home-search input { font-size: 11px; }
+  .host-card-name { font-size: 11px; }
+  .host-card-sub { font-size: 9.5px; }
+  .section-head .section-title { font-size: 10.5px; }
+  .section-head .section-count { font-size: 10px; }
+  .host-card { min-height: 48px; padding: 7px 9px; gap: 8px; }
+  .host-card .os-ico { width: 26px; height: 26px; flex-basis: 26px; }
+  .host-card .os-ico svg { width: 22px; height: 22px; }
+  .group-card { font-size: 11px; padding: 8px; }
+
+  .settings-head { height: 46px; flex-basis: 46px; }
+  .settings-head h1 { font-size: 17px; }
+  .settings-back { font-size: 28px; }
+  .set-title { font-size: 11px; margin-bottom: 6px; }
+  .settings-row { min-height: 47px; gap: 9px; padding: 6px 11px; }
+  .set-ico { width: 28px; height: 28px; flex-basis: 28px; border-radius: 7px; font-size: 15px; }
+  .set-main b { font-size: 12px; }
+  .set-main span { font-size: 10px; }
+  .set-chev { font-size: 17px; }
+  .fs-picker button { height: 32px; }
+  .theme-swatch { height: 33px; border-radius: 5px; padding: 6px 4px; }
+  .key-option { font-size: 10.5px; padding: 7px; }
+}
+
+@media (max-width: 860px) {
+  .term-preview {
+    height: 42px; display: flex; align-items: center; gap: 5px; padding: 0 12px;
+    border-bottom: 1px solid #192129; font-family: var(--mono); font-size: 10.5px;
+    white-space: nowrap; overflow: hidden;
+  }
+  .term-preview span { opacity: .85; }
+  .term-preview b { color: #3ddc97; font-weight: 600; }
+  .term-preview i { width: 6px; height: 13px; display: inline-block; margin-left: 2px; }
+}

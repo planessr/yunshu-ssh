@@ -20,7 +20,7 @@ const DEFAULTS = () => ({
   hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [], deletedPacks: [], keys: [], deletedKeys: [], sideView: 'hosts', recent: {}, recentHidden: {},
   deviceId: 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
   settings: {
-    fontSize: 13, theme: 'classic', cursorStyle: 'block', scrollback: 1000,
+    fontSize: 10, theme: 'classic', textColor: '', cursorStyle: 'block', scrollback: 1000,
     heartbeat: 30, backgroundRefresh: true, keybarKeys: [0,1,2,3,4,5,6,7,8,9,10,11],
     sync: { url: '', token: '', username: '', lastSyncAt: '', serverUpdatedAt: '' }
   }
@@ -36,6 +36,13 @@ function load() {
       ...d, ...raw,
       settings: { ...d.settings, ...(raw.settings || {}), sync: { ...d.settings.sync, ...((raw.settings||{}).sync||{}) } }
     };
+    if (!out.settings.fontScaleV2) {
+      const oldFS = [12, 13, 14, 15, 16];
+      const newFS = [9, 10, 11, 12, 13];
+      const idx = oldFS.indexOf(Number(out.settings.fontSize));
+      out.settings.fontSize = idx >= 0 ? newFS[idx] : Math.max(9, Math.min(13, Number(out.settings.fontSize) || 10));
+      out.settings.fontScaleV2 = true;
+    }
     out.snippets = normalizePacks(out.snippets);
     if (!Array.isArray(out.deletedPacks)) out.deletedPacks = [];
     out.keys = Array.isArray(out.keys) ? out.keys : [];
@@ -61,13 +68,26 @@ const TERM_THEMES = {
   amber: { label: '琥珀', bg: '#120d06', fg: '#f0d8a8', cursor: '#f5b84d', selection: '#3a2a12', bars: ['#f5b84d','#fb923c','#f87171','#a3e635'] },
   ocean: { label: '青蓝', bg: '#04141a', fg: '#c9edf5', cursor: '#22d3ee', selection: '#0e3a45', bars: ['#22d3ee','#38bdf8','#818cf8','#f472b6'] }
 };
-const FS_LEVELS = [12, 13, 14, 15, 16];
+const FS_LEVELS = [9, 10, 11, 12, 13];
 const CURSOR_STYLES = [['block','方块'],['underline','下划线'],['bar','竖线']];
 const SCROLLBACKS = [1000, 2000, 5000];
 const HEARTBEATS = [15, 30, 60];
+const TEXT_COLORS = [
+  ['终端绿', '#3ddc97'], ['青色', '#67e8f9'], ['琥珀', '#fbbf24'],
+  ['粉色', '#f472b6'], ['天蓝', '#93c5fd'], ['冷白', '#d7e2ea']
+];
 function termTheme() {
   const t = TERM_THEMES[state.settings.theme] || TERM_THEMES.classic;
-  return { background: t.bg, foreground: t.fg, cursor: t.cursor, selectionBackground: t.selection };
+  const fg = state.settings.textColor || t.fg;
+  return {
+    background: t.bg, foreground: fg, cursor: t.cursor, cursorAccent: t.bg,
+    selectionBackground: t.selection,
+    black: '#1f2933', red: '#f87171', green: '#4ade80', yellow: '#fbbf24',
+    blue: '#60a5fa', magenta: '#c084fc', cyan: '#22d3ee', white: fg,
+    brightBlack: '#6b7a89', brightRed: '#fca5a5', brightGreen: '#86efac',
+    brightYellow: '#fde68a', brightBlue: '#93c5fd', brightMagenta: '#d8b4fe',
+    brightCyan: '#67e8f9', brightWhite: '#ffffff'
+  };
 }
 function currentKeybarKeys() {
   const raw = state.settings.keybarKeys;
@@ -811,10 +831,11 @@ function applyTermSettings() {
   const s = state.settings;
   for (const t of tabs.values()) {
     try {
-      t.term.options.fontSize = Number(s.fontSize || 13);
+      t.term.options.fontSize = Number(s.fontSize || 10);
       t.term.options.cursorStyle = s.cursorStyle || 'block';
       t.term.options.scrollback = Number(s.scrollback || 1000);
       t.term.options.theme = termTheme();
+      t.term.refresh(0, Math.max(0, t.term.rows - 1));
       t.fit.fit();
       native.resize(t.sid, t.term.cols, t.term.rows);
     } catch {}
@@ -833,11 +854,16 @@ function renderSettingsPage() {
   const body = $('#settingsBody');
   if (!body) return;
   const s = state.settings;
-  const fsButtons = FS_LEVELS.map((n) => `<button data-fs="${n}" class="${Number(s.fontSize) === n ? 'active' : ''}"><span style="font-size:${10 + (n - 12) * 1.4}px">Aa</span></button>`).join('');
+  const fsButtons = FS_LEVELS.map((n) => `<button data-fs="${n}" class="${Number(s.fontSize) === n ? 'active' : ''}"><span style="font-size:${n}px">Aa</span></button>`).join('');
   const swatches = Object.entries(TERM_THEMES).map(([key, t]) => `<button data-theme="${key}" class="theme-swatch ${s.theme === key || (!s.theme && key === 'classic') ? 'active' : ''}" title="${t.label}" style="--sw-bg:${t.bg};--sw-fg:${t.fg}">
       <i style="background:${t.bars[0]}"></i><i style="background:${t.bars[1]}"></i><i style="background:${t.bars[2]}"></i><i style="background:${t.bars[3]}"></i>
     </button>`).join('');
   const cursorLabel = (CURSOR_STYLES.find(([k]) => k === (s.cursorStyle || 'block')) || CURSOR_STYLES[0])[1];
+  const colorIdx = TEXT_COLORS.findIndex(([, hex]) => hex === s.textColor);
+  const colorLabel = colorIdx >= 0 ? TEXT_COLORS[colorIdx][0] : '跟随主题';
+  const themeNow = TERM_THEMES[s.theme] || TERM_THEMES.classic;
+  const fgNow = s.textColor || themeNow.fg;
+  const colorDot = fgNow;
   const bgOn = s.backgroundRefresh !== false;
   body.innerHTML = `
     <section class="settings-section">
@@ -851,6 +877,8 @@ function renderSettingsPage() {
       <div class="set-group terminal-group">
         <div class="fs-picker" id="fsPicker">${fsButtons}</div>
         <div class="theme-picker" id="themePicker">${swatches}</div>
+        <div class="term-preview" style="background:${themeNow.bg};color:${fgNow}"><span>root@yunshu</span><b style="color:${themeNow.cursor}">~$</b> ssh 192.168.1.10 <i style="background:${themeNow.cursor}"></i></div>
+        ${settingsRow('textColor', 'white', `<i class="color-dot" style="background:${colorDot}"></i>`, '终端字体颜色', colorLabel)}
         ${settingsRow('font', 'coral', 'Aa', '终端字体', 'JetBrains Mono')}
         ${settingsRow('cursor', 'green', 'T', '光标样式', cursorLabel)}
         ${settingsRow('emulation', 'blue', '&lt;/&gt;', '仿真类型', 'xterm-256color')}
@@ -1663,7 +1691,7 @@ function settingsModal() {
   openModal(`<h2>设置</h2>
     <div class="sub">客户端本地直连 SSH；同步服务器只保存加密后的主机、历史和传输记录。</div>
     <div class="field"><label>终端字号</label>
-      <div class="seg" id="fsSeg">${[12, 13, 14, 15, 16].map((n) => `<button data-fs="${n}" class="${n === s.fontSize ? 'active' : ''}">${n}</button>`).join('')}</div>
+      <div class="seg" id="fsSeg">${FS_LEVELS.map((n) => `<button data-fs="${n}" class="${n === s.fontSize ? 'active' : ''}">${n}</button>`).join('')}</div>
     </div>
     <div class="field"><label>同步服务器</label>
       <div class="info-row" style="border:0;padding:0 0 4px"><span>${cfg.url ? esc(cfg.url) : '未配置'}</span><span>${cfg.token ? esc(cfg.username || '已登录') : '未登录'}</span></div>
@@ -1796,11 +1824,20 @@ $('#settingsBody').addEventListener('click', (e) => {
   const fs = e.target.closest('[data-fs]');
   if (fs) { state.settings.fontSize = Number(fs.dataset.fs); persist(); applyTermSettings(); renderSettingsPage(); return; }
   const theme = e.target.closest('[data-theme]');
-  if (theme) { state.settings.theme = theme.dataset.theme; persist(); applyTermSettings(); renderSettingsPage(); return; }
+  if (theme) {
+    state.settings.theme = theme.dataset.theme;
+    state.settings.textColor = '';
+    persist(); applyTermSettings(); renderSettingsPage(); return;
+  }
   const row = e.target.closest('[data-set]');
   if (!row) return;
   const act = row.dataset.set;
   if (act === 'language') return toast('目前仅支持简体中文');
+  if (act === 'textColor') {
+    const idx = TEXT_COLORS.findIndex(([, hex]) => hex === state.settings.textColor);
+    state.settings.textColor = TEXT_COLORS[(idx + 1) % TEXT_COLORS.length][1];
+    persist(); applyTermSettings(); renderSettingsPage(); return;
+  }
   if (act === 'font') return toast('当前内置 JetBrains Mono');
   if (act === 'emulation') return toast('当前仿真类型：xterm-256color');
   if (act === 'cursor') {
