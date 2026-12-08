@@ -2307,7 +2307,6 @@ function accountDisplayData() {
   const planName = u.planName || accountPlanLabel(plan);
   const hostLimit = String(u.maxHosts || 5);
   const deviceLimit = String(u.maxDevices || 2);
-  const snippetCount = (state.snippets || []).reduce((n, p) => n + ((p.commands || []).length), 0);
   const hostsUsed = Math.max(Number(a.usage && a.usage.hosts) || 0, state.hosts.length);
   const devicesUsed = Math.max(1, Number(a.usage && a.usage.devices) || 0);
   return {
@@ -2323,9 +2322,6 @@ function accountDisplayData() {
     deviceLimit,
     hostsUsed,
     devicesUsed,
-    snippetsUsed: snippetCount,
-    keysUsed: (state.keys || []).length,
-    retention: plan === 'free' ? '7 天' : '30 天',
     error: cfg.accountError || '',
     loading: !!cfg.accountLoading
   };
@@ -2358,11 +2354,7 @@ function renderAccountPage() {
     <section class="acct-card">
       <h2 class="acct-card-title">云端用量</h2>
       ${row('云端主机', `已用 ${a.hostsUsed} · ${a.hostLimit}`)}
-      ${row('云端快捷指令', `已用 ${a.snippetsUsed} · 不限`)}
-      ${row('云端端口转发', '已用 0 · 不限')}
-      ${row('云端密钥', `已用 ${a.keysUsed} · 不限`)}
       ${row('同步设备', `${a.devicesUsed} / ${a.deviceLimit}`)}
-      ${row('会话日志', `保留 ${a.retention}`)}
       <button class="acct-wide" data-acct="plans">查看套餐</button>
     </section>
     <div class="acct-card acct-links">
