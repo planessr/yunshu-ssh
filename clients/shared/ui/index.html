@@ -187,16 +187,22 @@
           <button class="td-clear" id="termHostClose" title="关闭当前会话">⊗</button>
         </div>
         <button class="td-round td-plus" id="termAdd" title="新建主机">＋</button>
-        <button class="td-abc" id="termKbToggle" title="显示或收起键盘">ABC</button>
+        <button class="td-abc" id="termKbToggle" title="收起键盘" hidden>ABC</button>
       </div>
-      <div class="term-keyboard" id="termKeyboard">
+      <div class="term-mini" id="termMiniBar">
+        <div class="term-mini-keys" id="termMiniKeys"></div>
+        <button class="td-expand" id="termKbExpand" title="展开键盘">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+      </div>
+      <div class="term-keyboard" id="termKeyboard" hidden>
         <div class="td-tabs">
           <button class="td-tab active" data-term-tab="keys"><span class="td-tab-ico">⌨</span>密码</button>
           <button class="td-tab" data-term-tab="custom"><span class="td-tab-ico">▦</span>自定义按键</button>
         </div>
         <div class="term-key-grid" id="termKeyGrid"></div>
       </div>
-      <div class="term-toolbar">
+      <div class="term-toolbar" id="termToolbar" hidden>
         <button data-term-tool="layout" title="键盘布局">▦</button>
         <button data-term-tool="commands" title="快捷指令">&#123;&#125;</button>
         <button data-term-tool="history" title="命令历史">↶</button>

@@ -2448,10 +2448,41 @@ const TERM_GRID_KEYS = [
   { label: '^X^X', send: '\x18\x18' }
 ];
 
+const MINI_KEY_INDEXES = [4, 5, 6, 7, 2, 3, 14, 15, 8];
+
 let keybarCtrl = false;
 let termAlt = false;
 let termKbMode = 'keys';
-let termKbOpen = true;
+let termKbOpen = false;
+const TERM_KB_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h1M9 10h1M12 10h1M15 10h1M18 10h.1M6 13h1M9 13h1M12 13h1M15 13h6M7 16h10"/></svg>';
+
+function syncTermKbButton() {
+  const btn = $('#termKbToggle');
+  if (btn) {
+    btn.hidden = !termKbOpen;
+    btn.classList.toggle('on', termKbOpen);
+    btn.setAttribute('aria-expanded', termKbOpen ? 'true' : 'false');
+    btn.innerHTML = termKbOpen ? 'ABC' : TERM_KB_ICON;
+  }
+  const expand = $('#termKbExpand');
+  if (expand) expand.hidden = termKbOpen;
+  const mini = $('#termMiniBar');
+  if (mini) mini.hidden = termKbOpen;
+  const toolbar = $('#termToolbar');
+  if (toolbar) toolbar.hidden = !termKbOpen;
+  const tool = document.querySelector('[data-term-tool="keyboard"]');
+  if (tool) tool.classList.toggle('on', termKbOpen);
+}
+function renderTermMiniKeys() {
+  const box = $('#termMiniKeys');
+  if (!box) return;
+  box.innerHTML = MINI_KEY_INDEXES.map((i) => {
+    const k = TERM_GRID_KEYS[i]; if (!k) return '';
+    const mod = k.kind === 'ctrl' ? ' data-term-mod="ctrl"' : (k.kind === 'alt' ? ' data-term-mod="alt"' : '');
+    return `<button class="td-key ${k.kind === 'ctrl' || k.kind === 'alt' ? 'mod' : ''}" data-term-key="${i}"${mod}>${esc(k.label)}</button>`;
+  }).join('');
+  syncTermMods();
+}
 
 function syncTermMods() {
   document.querySelectorAll('[data-term-mod]').forEach((b) => {
@@ -2515,8 +2546,8 @@ function renderTermDock() {
   $('#termHostDot').hidden = t.status !== 'connected';
   $('#termDock').hidden = !(isMobile() && mobilePage === 'terminal');
   $('#termKeyboard').hidden = !termKbOpen;
-  $('#termKbToggle').classList.toggle('on', termKbOpen);
-  $('#termKbToggle').textContent = termKbOpen ? 'ABC' : 'ABC';
+  renderTermMiniKeys();
+  syncTermKbButton();
   $('#termDock').querySelectorAll('[data-term-tab]').forEach((b) => b.classList.toggle('active', b.dataset.termTab === termKbMode));
   renderTermKeys();
 }
@@ -2524,7 +2555,7 @@ function toggleTermKeyboard(force) {
   termKbOpen = typeof force === 'boolean' ? force : !termKbOpen;
   const kb = $('#termKeyboard');
   if (kb) kb.hidden = !termKbOpen;
-  $('#termKbToggle')?.classList.toggle('on', termKbOpen);
+  syncTermKbButton();
   setTimeout(() => {
     const t = activeTab();
     if (t) { try { t.fit.fit(); native.resize(t.sid, t.term.cols, t.term.rows); } catch {} }
@@ -2607,6 +2638,7 @@ $('#termDock').addEventListener('click', async (e) => {
     return;
   }
   if (e.target.closest('#termAdd')) { hostModal(null); return; }
+  if (e.target.closest('#termKbExpand')) { toggleTermKeyboard(true); return; }
   if (e.target.closest('#termKbToggle')) { toggleTermKeyboard(); return; }
   if (e.target.closest('#termHostClose')) {
     const t = activeTab(); if (!t) return;
