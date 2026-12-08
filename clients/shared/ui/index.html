@@ -176,6 +176,36 @@
       <span class="spacer"></span>
       <span id="statusLatency"></span>
     </div>
+
+    <div id="termDock" class="term-dock only-mobile" hidden>
+      <div class="term-hostbar">
+        <button class="td-round" id="termBack" title="返回上一页">‹</button>
+        <div class="td-host-pill">
+          <span class="td-host-icon" id="termHostIcon"></span>
+          <span class="td-host-name" id="termHostName">未连接</span>
+          <span class="td-host-dot" id="termHostDot" hidden></span>
+          <button class="td-clear" id="termHostClose" title="关闭当前会话">⊗</button>
+        </div>
+        <button class="td-round td-plus" id="termAdd" title="新建主机">＋</button>
+        <button class="td-abc" id="termKbToggle" title="显示或收起键盘">ABC</button>
+      </div>
+      <div class="term-keyboard" id="termKeyboard">
+        <div class="td-tabs">
+          <button class="td-tab active" data-term-tab="keys"><span class="td-tab-ico">⌨</span>密码</button>
+          <button class="td-tab" data-term-tab="custom"><span class="td-tab-ico">▦</span>自定义按键</button>
+        </div>
+        <div class="term-key-grid" id="termKeyGrid"></div>
+      </div>
+      <div class="term-toolbar">
+        <button data-term-tool="layout" title="键盘布局">▦</button>
+        <button data-term-tool="commands" title="快捷指令">&#123;&#125;</button>
+        <button data-term-tool="history" title="命令历史">↶</button>
+        <button data-term-tool="theme" title="切换终端配色">◐</button>
+        <span class="td-divider"></span>
+        <button data-term-tool="help" title="快捷键帮助">?</button>
+        <button data-term-tool="keyboard" title="显示或收起键盘">⌨</button>
+      </div>
+    </div>
   </main>
 </div>
 

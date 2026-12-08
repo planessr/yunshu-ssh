@@ -1083,7 +1083,7 @@ function activeHost() { const t = activeTab(); return t ? state.hosts.find((h) =
 
 function updateKeybar() {
   const t = activeTab();
-  const show = !!(t && t.status === 'connected' && (!isMobile() || mobilePage === 'terminal'));
+  const show = !!(t && t.status === 'connected' && !isMobile());
   const bar = $('#keybar');
   if (bar) bar.hidden = !show;
 }
@@ -1098,8 +1098,8 @@ function updateMobileChrome() {
   if (isMobile()) {
     const tabsBar = $('#tabs');
     const status = $('#statusbar');
-    if (tabsBar) tabsBar.hidden = page !== 'terminal';
-    if (status) status.hidden = page !== 'terminal';
+    if (tabsBar) tabsBar.hidden = true;
+    if (status) status.hidden = true;
     $('#mobileControl').hidden = page !== 'control';
     $('#connectPage').hidden = page !== 'connect';
     $('#mePage').hidden = page !== 'me';
@@ -1108,6 +1108,11 @@ function updateMobileChrome() {
     $('#mobileHostCount').textContent = String(state.hosts.length);
     $('#mobilePackCount').textContent = String((state.snippets || []).length);
     $('#mobileKeyCount').textContent = String((state.keys || []).length);
+    const dock = $('#termDock');
+    const showDock = page === 'terminal' && !!activeTab();
+    if (dock) { dock.hidden = !showDock; if (showDock) renderTermDock(); }
+    if ($('#main')) $('#main').classList.toggle('terminal-mode', page === 'terminal');
+    if ($('#mobileNav')) $('#mobileNav').hidden = page === 'terminal';
   }
   updateKeybar();
 }
@@ -1221,10 +1226,13 @@ async function connectHost(host) {
   tab.term = term; tab.fit = fit;
 
   term.onData((data) => {
-    // Ctrl 取一次修饰：点亮后，键盘输入的下一个字符也按 Ctrl 组合发送
-    if (keybarCtrl && data.length === 1 && data.charCodeAt(0) >= 32) {
-      data = ctrlSequence({ send: data });
-      clearKeybarCtrl();
+    // Ctrl/Alt 取一次修饰：点亮后，键盘输入的下一个字符也按组合发送
+    if ((keybarCtrl || termAlt) && data.length === 1 && data.charCodeAt(0) >= 32) {
+      if (keybarCtrl) data = ctrlSequence({ send: data });
+      if (termAlt) data = '\x1b' + data;
+      keybarCtrl = false;
+      termAlt = false;
+      syncTermMods();
     }
     // 过滤终端对设备属性查询的自动应答，避免把 ESC[>0;276;0c 回显到 shell
     data = data.replace(/\x1b\[[?>=]?[0-9;:]*[Rc]/g, '');
@@ -2375,7 +2383,153 @@ const KEYS = [
   { label: 'df', send: 'df -h\r', kind: 'cmd', group: '文件操作' }
 ];
 
+const TERM_GRID_KEYS = [
+  { label: 'shift tab', send: '\x1b[Z', small: true },
+  { label: '?', send: '?' },
+  { label: '/', send: '/' },
+  { label: '|', send: '|' },
+  { label: 'esc', send: '\x1b' },
+  { label: 'tab', send: '\t' },
+  { label: 'ctrl', kind: 'ctrl' },
+  { label: 'alt', kind: 'alt' },
+
+  { label: '^C', send: '\x03' },
+  { label: '^\\', send: '\x1c' },
+  { label: '^S', send: '\x13' },
+  { label: '^Z', send: '\x1a' },
+  { label: '/', send: '/' },
+  { label: '\\', send: '\\' },
+  { label: '~', send: '~' },
+  { label: '-', send: '-' },
+
+  { label: 'home', send: '\x1b[H' },
+  { label: 'pgUp', send: '\x1b[5~' },
+  { label: 'pgDn', send: '\x1b[6~' },
+  { label: 'end', send: '\x1b[F' },
+  { label: '=', send: '=' },
+  { label: ':', send: ':' },
+  { label: ';', send: ';' },
+  { label: '!', send: '!' },
+
+  { label: '*', send: '*' },
+  { label: '$', send: '$' },
+  { label: '%', send: '%' },
+  { label: '^', send: '^' },
+  { label: '<', send: '<' },
+  { label: '>', send: '>' },
+  { label: '(', send: '(' },
+  { label: ')', send: ')' },
+
+  { label: '{', send: '{' },
+  { label: '}', send: '}' },
+  { label: '[', send: '[' },
+  { label: ']', send: ']' },
+  { label: 'paste', kind: 'paste' },
+  { label: 'del', send: '\x1b[3~' },
+  { label: 'ins', send: '\x1b[2~' },
+  { label: '@', send: '@' },
+
+  { label: 'F1', send: '\x1bOP' },
+  { label: 'F2', send: '\x1bOQ' },
+  { label: 'F3', send: '\x1bOR' },
+  { label: 'F4', send: '\x1bOS' },
+  { label: 'F5', send: '\x1b[15~' },
+  { label: 'F6', send: '\x1b[17~' },
+  { label: 'F7', send: '\x1b[18~' },
+  { label: 'F8', send: '\x1b[19~' },
+
+  { label: 'F9', send: '\x1b[20~' },
+  { label: 'F10', send: '\x1b[21~' },
+  { label: 'F11', send: '\x1b[23~' },
+  { label: 'F12', send: '\x1b[24~' },
+  { label: '^_', send: '\x1f' },
+  { label: '^L', send: '\x0c' },
+  { label: 'Alt-r', send: '\x1br' },
+  { label: '^X^X', send: '\x18\x18' }
+];
+
 let keybarCtrl = false;
+let termAlt = false;
+let termKbMode = 'keys';
+let termKbOpen = true;
+
+function syncTermMods() {
+  document.querySelectorAll('[data-term-mod]').forEach((b) => {
+    if (b.dataset.termMod === 'ctrl') b.classList.toggle('on', keybarCtrl);
+    if (b.dataset.termMod === 'alt') b.classList.toggle('on', termAlt);
+  });
+}
+function clearTermMods() {
+  keybarCtrl = false;
+  termAlt = false;
+  syncTermMods();
+}
+function termSendKey(k) {
+  if (!k) return;
+  if (k.kind === 'ctrl') { keybarCtrl = !keybarCtrl; syncTermMods(); return; }
+  if (k.kind === 'alt') { termAlt = !termAlt; syncTermMods(); return; }
+  const t = activeTab(); if (!t) return;
+  if (k.kind === 'paste') {
+    native.clipboardRead().then((text) => {
+      if (text) native.write(t.sid, String(text));
+      t.term.focus();
+    });
+    return;
+  }
+  let data = k.send || '';
+  if (keybarCtrl && data) data = ctrlSequence(k);
+  if (termAlt && data) data = '\x1b' + data;
+  keybarCtrl = false;
+  termAlt = false;
+  syncTermMods();
+  native.write(t.sid, data);
+  t.term.focus();
+}
+function renderTermKeys() {
+  const grid = $('#termKeyGrid');
+  if (!grid) return;
+  if (termKbMode === 'custom') {
+    grid.className = 'term-key-grid custom';
+    grid.innerHTML = currentKeybarKeys().map((i) => {
+      const k = KEYS[i]; if (!k) return '';
+      return `<button class="td-key ${k.kind === 'cmd' ? 'cmd' : ''}" data-custom-key="${i}">${esc(k.label)}</button>`;
+    }).join('');
+  } else {
+    grid.className = 'term-key-grid';
+    grid.innerHTML = TERM_GRID_KEYS.map((k, i) => {
+      const mod = k.kind === 'ctrl' ? ' data-term-mod="ctrl"' : (k.kind === 'alt' ? ' data-term-mod="alt"' : '');
+      return `<button class="td-key ${k.small ? 'small' : ''} ${k.kind === 'ctrl' || k.kind === 'alt' ? 'mod' : ''}" data-term-key="${i}"${mod}>${esc(k.label)}</button>`;
+    }).join('');
+  }
+  syncTermMods();
+}
+function renderTermDock() {
+  const dock = $('#termDock');
+  const t = activeTab();
+  if (!dock) return;
+  if (!t) { dock.hidden = true; return; }
+  const host = state.hosts.find((h) => h.id === t.hostId);
+  const key = host ? hostOsKey(host) : 'unknown';
+  $('#termHostIcon').innerHTML = osIcon(key);
+  $('#termHostName').textContent = host ? (host.name || host.host) : (t.local ? '本地终端' : t.name || '终端');
+  $('#termHostDot').hidden = t.status !== 'connected';
+  $('#termDock').hidden = !(isMobile() && mobilePage === 'terminal');
+  $('#termKeyboard').hidden = !termKbOpen;
+  $('#termKbToggle').classList.toggle('on', termKbOpen);
+  $('#termKbToggle').textContent = termKbOpen ? 'ABC' : 'ABC';
+  $('#termDock').querySelectorAll('[data-term-tab]').forEach((b) => b.classList.toggle('active', b.dataset.termTab === termKbMode));
+  renderTermKeys();
+}
+function toggleTermKeyboard(force) {
+  termKbOpen = typeof force === 'boolean' ? force : !termKbOpen;
+  const kb = $('#termKeyboard');
+  if (kb) kb.hidden = !termKbOpen;
+  $('#termKbToggle')?.classList.toggle('on', termKbOpen);
+  setTimeout(() => {
+    const t = activeTab();
+    if (t) { try { t.fit.fit(); native.resize(t.sid, t.term.cols, t.term.rows); } catch {} }
+  }, 40);
+}
 function clearKeybarCtrl() {
   keybarCtrl = false;
   $('#keybar')?.querySelectorAll('button.on').forEach((b) => b.classList.remove('on'));
@@ -2416,6 +2570,51 @@ $('#keybar').onclick = (e) => {
   native.write(t.sid, data);
   t.term.focus();
 };
+
+$('#termDock').addEventListener('click', async (e) => {
+  const tabBtn = e.target.closest('[data-term-tab]');
+  if (tabBtn) {
+    termKbMode = tabBtn.dataset.termTab === 'custom' ? 'custom' : 'keys';
+    termKbOpen = true;
+    renderTermDock();
+    return;
+  }
+  const termKey = e.target.closest('[data-term-key]');
+  if (termKey) { termSendKey(TERM_GRID_KEYS[Number(termKey.dataset.termKey)]); return; }
+  const customKey = e.target.closest('[data-custom-key]');
+  if (customKey) { termSendKey(KEYS[Number(customKey.dataset.customKey)]); return; }
+  const tool = e.target.closest('[data-term-tool]');
+  if (tool) {
+    const act = tool.dataset.termTool;
+    if (act === 'layout') { termKbMode = 'custom'; termKbOpen = true; renderTermDock(); }
+    if (act === 'commands') { togglePanel('snippets'); }
+    if (act === 'history') { $('#btnHistory')?.click(); }
+    if (act === 'theme') {
+      const names = Object.keys(TERM_THEMES);
+      const next = names[(names.indexOf(state.settings.theme) + 1) % names.length];
+      state.settings.theme = next;
+      persist(); applyTermSettings(); renderTermDock();
+      toast('终端配色：' + TERM_THEMES[next].label, 'ok');
+    }
+    if (act === 'help') {
+      toast('Ctrl 点亮后按一次组合键；Alt 点亮后按一次；paste 粘贴剪贴板。', 'ok');
+    }
+    if (act === 'keyboard') { toggleTermKeyboard(); }
+    return;
+  }
+  if (e.target.closest('#termBack')) {
+    if (window.YunshuBack) window.YunshuBack();
+    return;
+  }
+  if (e.target.closest('#termAdd')) { hostModal(null); return; }
+  if (e.target.closest('#termKbToggle')) { toggleTermKeyboard(); return; }
+  if (e.target.closest('#termHostClose')) {
+    const t = activeTab(); if (!t) return;
+    if (!(await confirmBox('关闭当前会话', '断开并关闭这个终端？未保存的输出会丢失。', '关闭'))) return;
+    closeTab(t.sid);
+    return;
+  }
+});
 
 window.addEventListener('resize', () => {
   const t = activeTab(); if (!t) return;
