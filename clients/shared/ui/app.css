@@ -1245,13 +1245,13 @@ body.desktop-nav .theme-swatch {
 .up-note-card.latest .up-note-body { color: #cfeadf; }
 .up-note-card.history .up-note-body { color: #d8c9a7; }
 .up-history-list { max-height: 188px; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding-right: 2px; }
-.up-latest-wrap .up-note-body { max-height: 150px; overflow-y: auto; }
+.up-latest-wrap .up-note-body { max-height: 268px; overflow-y: auto; }
 @media (max-width: 860px) {
   .up-head-row h2 { font-size: 15px; min-width: 0; }
   .up-legend { gap: 8px; font-size: 9px; }
   .up-note-body { font-size: 10.5px; }
   .up-history-list { max-height: 160px; }
-  .up-latest-wrap .up-note-body { max-height: 138px; }
+  .up-latest-wrap .up-note-body { max-height: 236px; }
 }
 
 /* 命令历史：每行执行 / 粘贴操作 */
