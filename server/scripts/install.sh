@@ -101,11 +101,14 @@ resolve_source() {
 }
 
 server_ip() {
-  local ip
-  ip="$(curl -fsS --max-time 3 https://api.ipify.org 2>/dev/null || true)"
-  if [[ -z "$ip" ]]; then
-    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  fi
+  local ip url
+  for url in https://api.ipify.org https://ifconfig.me/ip https://ipinfo.io/ip; do
+    ip="$(curl -fsS --max-time 3 "$url" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+      printf '%s' "$ip"; return
+    fi
+  done
+  ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
   printf '%s' "${ip:-服务器IP}"
 }
 
