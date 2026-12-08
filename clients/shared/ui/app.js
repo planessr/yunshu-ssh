@@ -397,11 +397,24 @@ async function installAppUpdate() {
     refreshUpdateUI();
   }
 }
+let updateTimer = null;
+function scheduleUpdateTimer() {
+  if (updateTimer) { clearTimeout(updateTimer); updateTimer = null; }
+  if (!hasUpdater() || state.settings.autoUpdate === false) return;
+  const last = Number(localStorage.getItem(UPDATE_CHECK_KEY) || 0);
+  const delay = Math.max(1000, 12 * 3600 * 1000 - (Date.now() - last));
+  updateTimer = setTimeout(async () => {
+    updateTimer = null;
+    await checkAppUpdate(true);
+    scheduleUpdateTimer();
+  }, delay);
+}
 function maybeAutoCheckUpdate() {
   if (!hasUpdater() || state.settings.autoUpdate === false) return;
   const last = Number(localStorage.getItem(UPDATE_CHECK_KEY) || 0);
-  if (Date.now() - last < 12 * 3600 * 1000) return;
+  if (Date.now() - last < 12 * 3600 * 1000) { scheduleUpdateTimer(); return; }
   setTimeout(() => checkAppUpdate(true), 1800);
+  scheduleUpdateTimer();
 }
 
 function snapshot() {
@@ -1046,7 +1059,7 @@ function renderSettingsPage() {
     <section class="settings-section">
       <div class="set-title">关于与更新</div>
       <div class="set-group">
-        ${settingsRow('autoUpdate', 'green', '↻', '自动检查更新', state.settings.autoUpdate === false ? '已关闭，只能手动检查' : '已开启，启动后每 12 小时检查一次', `<span class="set-switch ${state.settings.autoUpdate === false ? '' : 'on'}"></span>`)}
+        ${settingsRow('autoUpdate', 'green', '↻', '自动检查更新', state.settings.autoUpdate === false ? '已关闭，只能手动检查' : '已开启，启动时检查，并每 12 小时检查一次', `<span class="set-switch ${state.settings.autoUpdate === false ? '' : 'on'}"></span>`)}
         ${settingsRow('update', 'blue', '⇪', '软件更新', updateSummary(), updateExtra())}
       </div>
     </section>`;
@@ -2433,7 +2446,7 @@ $('#settingsBody').addEventListener('click', (e) => {
   if (act === 'storage') return openStorageManager();
   if (act === 'autoUpdate') {
     state.settings.autoUpdate = state.settings.autoUpdate === false;
-    persist(); renderSettingsPage();
+    persist(); scheduleUpdateTimer(); renderSettingsPage();
     if (state.settings.autoUpdate) checkAppUpdate(false);
     toast(state.settings.autoUpdate ? '自动检查更新已开启' : '自动检查更新已关闭', 'ok');
     return;
