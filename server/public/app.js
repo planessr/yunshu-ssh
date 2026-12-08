@@ -7,6 +7,25 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nowMs = () => Date.now();
 
+async function copyText(text) {
+  const value = String(text ?? '');
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(value); return true; } catch {}
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
 const state = {
   user: null,
   hosts: [],
@@ -1066,7 +1085,7 @@ function renderHistory() {
   $('#historyList').onclick = async (e) => {
     const run = e.target.closest('[data-run]');
     const copy = e.target.closest('[data-copy]');
-    if (copy) { navigator.clipboard.writeText(copy.dataset.copy).then(() => toast('已复制', 'ok')); }
+    if (copy) { copyText(copy.dataset.copy).then((ok) => toast(ok ? '已复制' : '复制失败，请手动选择', ok ? 'ok' : 'err')); }
     if (run) {
       const tab = activeTerm();
       if (!tab) return toast('请先打开一个终端', 'err');
@@ -1217,15 +1236,15 @@ async function renderMembers() {
           note: $('#invNote').value.trim(),
         },
       });
-      await navigator.clipboard.writeText(r.codes.join('\n')).catch(() => {});
-      toast(`已生成 ${r.codes.length} 个邀请码（已复制）`, 'ok');
+      const copied = await copyText(r.codes.join('\n'));
+      toast(`已生成 ${r.codes.length} 个邀请码${copied ? '（已复制）' : '，请手动复制'}`, 'ok');
       renderMembers();
     } catch (e) { toast('生成失败：' + e.message, 'err'); }
   };
 
   $('#drawerBody').onclick = async (e) => {
     const copy = e.target.closest('[data-copycode]');
-    if (copy) { navigator.clipboard.writeText(copy.dataset.copycode).then(() => toast('已复制', 'ok')); return; }
+    if (copy) { const ok = await copyText(copy.dataset.copycode); toast(ok ? '已复制' : '复制失败，请手动选择', ok ? 'ok' : 'err'); return; }
     const planBtn = e.target.closest('[data-plan]');
     if (planBtn) {
       await api(`/api/users/${planBtn.dataset.uid}`, { method: 'PATCH', body: { plan: planBtn.dataset.plan } });
