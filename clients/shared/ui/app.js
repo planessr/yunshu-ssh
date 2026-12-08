@@ -2038,22 +2038,63 @@ function renderInfo(host) {
     <div class="info-row"><span>本地更新</span><span>${esc(fmtTime(host.updatedAt))}</span></div>`;
 }
 
+function historyCommandTarget() {
+  const t = activeTab();
+  if (!t) { toast('请先打开终端', 'err'); return null; }
+  return t;
+}
+
+function executeHistoryCommand(command) {
+  const t = historyCommandTarget(); if (!t) return;
+  const host = activeHost();
+  if (host) addHistory(host, command);
+  native.write(t.sid, command + '\r');
+  try { t.term.focus(); } catch {}
+  toast('已执行指令', 'ok');
+}
+
+function pasteHistoryCommand(command) {
+  const t = historyCommandTarget(); if (!t) return;
+  native.write(t.sid, command);
+  if (t.cmd != null) t.cmd = command;
+  try { t.term.focus(); } catch {}
+  toast('已粘贴到终端，按回车执行', 'ok');
+}
+
+function openHistoryCommandActions(command) {
+  const t = historyCommandTarget(); if (!t) return;
+  openModal(`<h2>历史命令</h2>
+    <div class="sub">选择执行指令，或只粘贴到终端输入行自行修改。</div>
+    <div class="history-preview">${esc(command)}</div>
+    <div class="modal-actions"><button class="ghost" id="hcCancel">取消</button><button class="ghost" id="hcPaste">粘贴指令</button><button class="primary" id="hcRun">执行指令</button></div>`,
+    (close) => {
+      $('#hcCancel').onclick = close;
+      $('#hcPaste').onclick = () => { close(); pasteHistoryCommand(command); };
+      $('#hcRun').onclick = () => { close(); executeHistoryCommand(command); };
+    });
+}
+
 function openCommandHistory() {
   openModal(`<h2>命令历史</h2><div class="sub">只记录回车执行的命令，最多 500 条；快捷指令和这里点选的命令也会记录，登录同步账号后跨设备共享。</div>
     <div class="file-list" style="max-height:56vh">${state.history.length ? state.history.slice(0, 200).map((h) => `
       <div class="file-row" data-cmd="${esc(h.command)}"><span class="fi">›</span>
         <span class="fname">${esc(h.command)}</span>
-        <span class="fsize">${esc(h.hostName)} · ${esc(fmtTime(h.createdAt))}</span></div>`).join('') : '<div class="empty-hosts">还没有记录<br>在终端里输入命令并回车，或运行快捷指令后会出现在这里。</div>'}</div>
+        <span class="fsize">${esc(h.hostName)} · ${esc(fmtTime(h.createdAt))}</span>
+        <button class="history-act" data-history-act="${esc(h.command)}" title="执行或粘贴">⋯</button></div>`).join('') : '<div class="empty-hosts">还没有记录<br>在终端里输入命令并回车，或运行快捷指令后会出现在这里。</div>'}</div>
     <div class="modal-actions"><button class="ghost" id="mClose">关闭</button><button class="ghost" id="mClear">清空历史</button></div>`,
     (close) => {
       $('#mClose').onclick = close;
       $('#mClear').onclick = async () => { if (await confirmBox('清空历史', '确定清空本机命令历史？', '清空')) { state.history = []; persist(); close(); toast('已清空'); } };
       $('#modalBox .file-list').onclick = (e) => {
+        const act = e.target.closest('[data-history-act]');
+        if (act) {
+          e.stopPropagation();
+          openHistoryCommandActions(act.dataset.historyAct);
+          return;
+        }
         const row = e.target.closest('[data-cmd]'); if (!row) return;
-        const t = activeTab(); if (!t) return toast('请先打开终端', 'err');
-        const host = activeHost();
-        if (host) addHistory(host, row.dataset.cmd);
-        native.write(t.sid, row.dataset.cmd + '\r'); close();
+        executeHistoryCommand(row.dataset.cmd);
+        close();
       };
     });
 }

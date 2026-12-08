@@ -1253,3 +1253,20 @@ body.desktop-nav .theme-swatch {
   .up-history-list { max-height: 160px; }
   .up-latest-wrap .up-note-body { max-height: 138px; }
 }
+
+/* 命令历史：每行执行 / 粘贴操作 */
+.file-row .history-act {
+  flex: 0 0 26px; width: 26px; height: 26px; padding: 0; border-radius: 6px;
+  border: 1px solid #253441; background: #0c141b; color: #8fa2b2;
+  font-size: 13px; line-height: 24px; opacity: .9;
+}
+.file-row .history-act:hover { color: var(--accent); border-color: rgba(61,220,151,.35); background: rgba(61,220,151,.06); }
+.history-preview {
+  margin-top: 10px; padding: 10px 12px; max-height: 116px; overflow: auto;
+  border: 1px solid #1d2a36; border-radius: 9px; background: #080d12;
+  color: #bfe7d4; font-family: var(--mono); font-size: 12px; line-height: 1.65;
+  word-break: break-all; white-space: pre-wrap;
+}
+@media (max-width: 860px) {
+  .file-row .history-act { flex-basis: 24px; width: 24px; height: 24px; line-height: 22px; }
+}
