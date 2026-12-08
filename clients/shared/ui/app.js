@@ -879,7 +879,7 @@ function renderPacks() {
   if (!packs.length) {
     list.innerHTML = state.snippets.length
       ? '<div class="empty-panel"><div class="empty-art">🔎</div><b>没有匹配的指令包</b><span>换个昵称或命令再搜一下。</span></div>'
-      : `<div class="empty-panel"><div class="empty-art">⌘</div><b>还没有指令包</b><span>点上方「新建指令包」，把常用命令存进去。<br>之后点一下指令，就会直接在当前终端里执行。</span></div>`;
+      : `<div class="empty-panel"><div class="empty-art">⌘</div><b>还没有指令包</b><span>点上方「新建指令包」，把常用命令存进去。<br>点一下指令会直接执行；点右侧「⋯」可改成先粘贴到输入行。</span></div>`;
     return;
   }
   list.innerHTML = packs.map((p) => {
@@ -895,6 +895,7 @@ function renderPacks() {
       ${open ? `<div class="pack-body">
         ${(p.commands || []).length ? p.commands.map((c) => `<div class="pack-cmd" data-run-cmd="${esc(c.id)}" data-pack="${esc(p.id)}">
           <span class="cmd-text ${c.name ? '' : 'solo'}">${c.name ? `<span class="cmd-name">${esc(c.name)}</span><span class="cmd-sub">${esc(c.text)}</span>` : esc(c.text)}</span>
+          <button class="history-act" data-snippet-act="${esc(c.id)}" data-pack="${esc(p.id)}" title="执行或粘贴">⋯</button>
           <button class="pack-tool" data-cmd-edit="${esc(c.id)}" data-pack="${esc(p.id)}" title="编辑昵称 / 命令">✎</button>
           <button class="pack-tool" data-cmd-del="${esc(c.id)}" data-pack="${esc(p.id)}" title="删除指令">✕</button>
         </div>`).join('') : '<div class="pack-empty">还没有指令，点下面添加</div>'}
@@ -923,7 +924,7 @@ async function addCommand(packId) {
 function commandModal(pack, cmd) {
   const isEdit = !!cmd;
   openModal(`<h2>${isEdit ? '编辑指令' : '添加指令'}</h2>
-    <div class="sub">昵称会显示在快捷指令列表里；命令本身照旧自动回车执行。</div>
+    <div class="sub">昵称会显示在快捷指令列表里；命令可直接执行，也可先粘贴到终端输入行再修改。</div>
     <div class="field"><label>昵称（可留空）</label><input id="cmdName" value="${esc(cmd && cmd.name ? cmd.name : '')}" placeholder="例如：重启 Docker" /></div>
     <div class="field"><label>执行的命令</label><textarea id="cmdText" style="height:92px" placeholder="例如：docker-compose restart">${esc(cmd ? cmd.text : '')}</textarea></div>
     <div class="modal-actions"><button class="ghost" id="cmdCancel">取消</button><button class="primary" id="cmdSave">${isEdit ? '保存' : '添加'}</button></div>`, (close) => {
@@ -949,15 +950,48 @@ function commandModal(pack, cmd) {
   });
 }
 
-function runSnippet(text) {
+function termWrite(tab, data) {
+  if (!tab) return;
+  if (tab.local && native.localWrite) native.localWrite(tab.sid, data);
+  else native.write(tab.sid, data);
+}
+
+function snippetTarget() {
   const t = activeTab();
-  if (!t) return toast('请先连接一台主机，再选指令', 'err');
-  if (t.status !== 'connected') return toast('终端还没连上，稍等一下', 'err');
+  if (!t) { toast('请先连接一台主机，再选指令', 'err'); return null; }
+  if (t.status !== 'connected') { toast('终端还没连上，稍等一下', 'err'); return null; }
+  return t;
+}
+
+function runSnippet(text) {
+  const t = snippetTarget(); if (!t) return;
   const command = String(text).replace(/\r?\n/g, '\r');
-  native.write(t.sid, command + '\r');
+  termWrite(t, command + '\r');
   const host = activeHost();
   if (host) addHistory(host, command.replace(/\r/g, '\n'));
+  try { t.term.focus(); } catch {}
   toast('已执行', 'ok');
+}
+
+function pasteSnippet(text) {
+  const t = snippetTarget(); if (!t) return;
+  termWrite(t, String(text).replace(/\r?\n/g, '\r'));
+  try { t.term.focus(); } catch {}
+  toast('已粘贴到终端，按回车执行', 'ok');
+}
+
+function openSnippetActions(cmd) {
+  if (!cmd) return;
+  if (!snippetTarget()) return;
+  openModal(`<h2>${esc(cmd.name || '快捷指令')}</h2>
+    <div class="sub">选择执行指令，或只粘贴到终端输入行自行修改。</div>
+    <div class="history-preview">${esc(cmd.text)}</div>
+    <div class="modal-actions"><button class="ghost" id="spCancel">取消</button><button class="ghost" id="spPaste">粘贴指令</button><button class="primary" id="spRun">执行指令</button></div>`,
+    (close) => {
+      $('#spCancel').onclick = close;
+      $('#spPaste').onclick = () => { close(); pasteSnippet(cmd.text); };
+      $('#spRun').onclick = () => { close(); runSnippet(cmd.text); };
+    });
 }
 
 $('#hostList').addEventListener('click', async (e) => {
@@ -970,6 +1004,14 @@ $('#hostList').addEventListener('click', async (e) => {
     pack.commands = (pack.commands || []).filter((c) => c.id !== delCmd.dataset.cmdDel);
     pack.updatedAt = nowIso();
     persist(); renderPacks(); syncApi.schedule();
+    return;
+  }
+  const snippetAction = e.target.closest('[data-snippet-act]');
+  if (snippetAction) {
+    e.stopPropagation();
+    const pack = state.snippets.find((p) => p.id === snippetAction.dataset.pack);
+    const cmd = pack && (pack.commands || []).find((c) => c.id === snippetAction.dataset.snippetAct);
+    if (cmd) openSnippetActions(cmd);
     return;
   }
   const run = e.target.closest('[data-run-cmd]');
@@ -2048,14 +2090,14 @@ function executeHistoryCommand(command) {
   const t = historyCommandTarget(); if (!t) return;
   const host = activeHost();
   if (host) addHistory(host, command);
-  native.write(t.sid, command + '\r');
+  termWrite(t, command + '\r');
   try { t.term.focus(); } catch {}
   toast('已执行指令', 'ok');
 }
 
 function pasteHistoryCommand(command) {
   const t = historyCommandTarget(); if (!t) return;
-  native.write(t.sid, command);
+  termWrite(t, command);
   if (t.cmd != null) t.cmd = command;
   try { t.term.focus(); } catch {}
   toast('已粘贴到终端，按回车执行', 'ok');
@@ -2117,8 +2159,9 @@ function renderSnippets() {
   $('#snippetList').innerHTML = packs.length ? packs.map((p) => `
     <div class="group-title">${esc(p.name || '未命名')} · ${(p.commands || []).length}</div>
     ${(p.commands || []).map((c) => `<div class="file-row" data-panel-pack="${esc(p.id)}" data-panel-cmd="${esc(c.id)}">
-      <span class="fi">›</span><span class="fname-wrap"><span class="fname">${esc(c.name || c.text)}</span>${c.name ? `<span class="fsub">${esc(c.text)}</span>` : ''}</span></div>`).join('')}
-  `).join('') : '<div class="empty-hosts">左侧「快捷指令」里新建指令包，点指令就能执行</div>';
+      <span class="fi">›</span><span class="fname-wrap"><span class="fname">${esc(c.name || c.text)}</span>${c.name ? `<span class="fsub">${esc(c.text)}</span>` : ''}</span>
+      <button class="history-act" data-panel-act="${esc(c.id)}" data-panel-pack="${esc(p.id)}" title="执行或粘贴">⋯</button></div>`).join('')}
+  `).join('') : '<div class="empty-hosts">左侧「快捷指令」里新建指令包，点指令执行，或点「⋯」选择粘贴</div>';
 }
 $('#btnAddSnip').onclick = () => {
   const v = $('#snipInput').value.trim(); if (!v) return;
@@ -2134,6 +2177,14 @@ $('#btnAddSnip').onclick = () => {
 };
 $('#snipInput').onkeydown = (e) => { if (e.key === 'Enter') $('#btnAddSnip').click(); };
 $('#snippetList').onclick = (e) => {
+  const act = e.target.closest('[data-panel-act]');
+  if (act) {
+    e.stopPropagation();
+    const pack = state.snippets.find((p) => p.id === act.dataset.panelPack);
+    const cmd = pack && (pack.commands || []).find((c) => c.id === act.dataset.panelAct);
+    if (cmd) openSnippetActions(cmd);
+    return;
+  }
   const row = e.target.closest('[data-panel-pack]'); if (!row) return;
   const pack = state.snippets.find((p) => p.id === row.dataset.panelPack);
   const cmd = pack && (pack.commands || []).find((c) => c.id === row.dataset.panelCmd);
