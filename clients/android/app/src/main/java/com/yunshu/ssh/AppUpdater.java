@@ -24,6 +24,15 @@ import java.security.MessageDigest;
 public class AppUpdater {
     private static final String RELEASE_API =
             "https://api.github.com/repos/planessr/yunshu-ssh/releases/tags/v1.1.0";
+    /**
+     * GitHub 在国内经常连不上，检查更新按顺序走加速线路，最后再回退直连。
+     * 加速站的用法就是在原始 GitHub 地址前面拼一段代理域名。
+     */
+    private static final String[] UPDATE_SOURCES = {
+            "https://gh-proxy.org/",
+            "https://gh-proxy.com/",
+            ""
+    };
     private static final String USER_AGENT = "YunshuSSH-Android/1.1.0";
 
     public interface Progress { void on(JSONObject event); }
@@ -36,8 +45,19 @@ public class AppUpdater {
         this.progress = progress;
     }
 
+    private static final class Manifest {
+        final JSONObject json;
+        final String source;
+
+        Manifest(JSONObject json, String source) {
+            this.json = json;
+            this.source = source;
+        }
+    }
+
     public JSONObject check() throws Exception {
-        JSONObject manifest = fetchManifest();
+        Manifest found = fetchManifest();
+        JSONObject manifest = found.json;
         JSONObject android = manifest.optJSONObject("android");
         if (android == null || !android.has("versionCode")) throw new Exception("更新清单缺少安卓版本信息");
         long current = currentVersionCode();
@@ -55,7 +75,8 @@ public class AppUpdater {
     }
 
     public JSONObject install() throws Exception {
-        JSONObject manifest = fetchManifest();
+        Manifest found = fetchManifest();
+        JSONObject manifest = found.json;
         JSONObject android = manifest.optJSONObject("android");
         if (android == null) throw new Exception("更新清单缺少安卓安装包");
         String url = android.optString("url", "");
@@ -65,7 +86,7 @@ public class AppUpdater {
         File dir = new File(context.getCacheDir(), "updates");
         if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建更新缓存目录");
         File apk = new File(dir, "yunshu-ssh-update.apk");
-        download(url, apk, total, sha);
+        download(withSource(found.source, url), apk, total, sha);
         launchInstaller(apk);
         JSONObject out = new JSONObject();
         out.put("installing", true);
@@ -78,23 +99,44 @@ public class AppUpdater {
         return info.versionCode;
     }
 
-    private JSONObject fetchManifest() throws Exception {
-        JSONObject release = new JSONObject(getText(RELEASE_API, "application/vnd.github+json"));
-        JSONArray assets = release.optJSONArray("assets");
-        String url = "";
-        if (assets != null) {
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject asset = assets.optJSONObject(i);
-                if (asset != null && "update.json".equals(asset.optString("name"))) {
-                    url = asset.optString("browser_download_url", "");
-                    String stamp = asset.optString("updated_at", "");
-                    if (!stamp.isEmpty()) url += "?t=" + URLEncoder.encode(stamp, "UTF-8");
-                    break;
+    private Manifest fetchManifest() throws Exception {
+        Exception last = null;
+        for (String source : UPDATE_SOURCES) {
+            try {
+                JSONObject release = new JSONObject(getText(withSource(source, RELEASE_API),
+                        "application/vnd.github+json"));
+                JSONArray assets = release.optJSONArray("assets");
+                String url = "";
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject asset = assets.optJSONObject(i);
+                        if (asset != null && "update.json".equals(asset.optString("name"))) {
+                            url = asset.optString("browser_download_url", "");
+                            String stamp = asset.optString("updated_at", "");
+                            if (!stamp.isEmpty()) url += "?t=" + URLEncoder.encode(stamp, "UTF-8");
+                            break;
+                        }
+                    }
                 }
+                if (url.isEmpty()) throw new Exception("Release 里没有 update.json，暂时无法检查更新");
+                JSONObject manifest = new JSONObject(getText(withSource(source, url), "application/json"));
+                if (!manifest.has("android") && !manifest.has("windows")) {
+                    throw new Exception("更新清单格式不正确");
+                }
+                return new Manifest(manifest, source);
+            } catch (Exception e) {
+                last = e;
             }
         }
-        if (url.isEmpty()) throw new Exception("Release 里没有 update.json，暂时无法检查更新");
-        return new JSONObject(getText(url, "application/json"));
+        String reason = last == null ? "" : last.getMessage();
+        if (last != null && reason != null && reason.contains("update.json")) throw last;
+        throw new Exception("连不上更新服务器，已自动尝试加速线路，请检查网络后重试");
+    }
+
+    private static String withSource(String source, String url) {
+        if (source == null || source.isEmpty()) return url;
+        if (url.startsWith(source)) return url;
+        return source + url;
     }
 
     private String getText(String url, String accept) throws Exception {
@@ -177,7 +219,7 @@ public class AppUpdater {
     private HttpURLConnection open(String url) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setInstanceFollowRedirects(true);
-        conn.setConnectTimeout(15000);
+        conn.setConnectTimeout(7000);
         conn.setReadTimeout(45000);
         conn.setRequestProperty("User-Agent", USER_AGENT);
         return conn;

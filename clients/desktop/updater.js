@@ -5,6 +5,8 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 
 const RELEASE_API = 'https://api.github.com/repos/planessr/yunshu-ssh/releases/tags/v1.1.0';
+// GitHub 国内经常连不上：按顺序走加速线路，最后再回退直连。加速站就是在原地址前拼域名。
+const UPDATE_SOURCES = ['https://gh-proxy.org/', 'https://gh-proxy.com/', ''];
 
 function buildInfo() {
   try {
@@ -14,29 +16,47 @@ function buildInfo() {
   }
 }
 
+function withSource(source, url) {
+  if (!source || url.startsWith(source)) return url;
+  return source + url;
+}
+
 async function getJson(url, accept) {
   const res = await fetch(url, {
     headers: {
       'User-Agent': 'YunshuSSH-Windows/1.1.0',
       Accept: accept || 'application/json'
-    }
+    },
+    signal: AbortSignal.timeout(9000)
   });
   if (!res.ok) throw new Error('检查更新失败 HTTP ' + res.status);
   return res.json();
 }
 
 async function fetchManifest() {
-  const release = await getJson(RELEASE_API, 'application/vnd.github+json');
-  const assets = (release && release.assets) || [];
-  const asset = assets.find((a) => a.name === 'update.json');
-  if (!asset || !asset.browser_download_url) throw new Error('Release 里没有 update.json，暂时无法检查更新');
-  let url = asset.browser_download_url;
-  if (asset.updated_at) url += '?t=' + encodeURIComponent(asset.updated_at);
-  return getJson(url);
+  let lastError = null;
+  for (const source of UPDATE_SOURCES) {
+    try {
+      const release = await getJson(withSource(source, RELEASE_API), 'application/vnd.github+json');
+      const assets = (release && release.assets) || [];
+      const asset = assets.find((a) => a.name === 'update.json');
+      if (!asset || !asset.browser_download_url) throw new Error('Release 里没有 update.json，暂时无法检查更新');
+      let url = asset.browser_download_url;
+      if (asset.updated_at) url += '?t=' + encodeURIComponent(asset.updated_at);
+      const manifest = await getJson(withSource(source, url));
+      if (!manifest || (!manifest.android && !manifest.windows)) throw new Error('更新清单格式不正确');
+      return { manifest, source };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError && /update\.json/.test(lastError.message || '')) throw lastError;
+  throw new Error('连不上更新服务器，已自动尝试加速线路，请检查网络后重试');
 }
 
 async function check() {
-  const manifest = await fetchManifest();
+  const found = await fetchManifest();
+  const manifest = found.manifest;
   const current = buildInfo();
   const remoteBuild = Number(manifest.build || 0);
   return {
@@ -87,11 +107,12 @@ async function download(url, target, expectedSize, expectedSha, onProgress) {
 }
 
 async function install(onProgress) {
-  const manifest = await fetchManifest();
+  const found = await fetchManifest();
+  const manifest = found.manifest;
   const win = manifest.windows || {};
   if (!win.url) throw new Error('更新清单缺少 Windows 安装包');
   const file = path.join(app.getPath('temp'), `yunshu-ssh-setup-${manifest.build || Date.now()}.exe`);
-  await download(win.url, file, win.size, win.sha256, onProgress);
+  await download(withSource(found.source, win.url), file, win.size, win.sha256, onProgress);
   const child = spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: false });
   child.unref();
   setTimeout(() => app.quit(), 600);
