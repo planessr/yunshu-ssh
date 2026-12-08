@@ -638,13 +638,7 @@ $('#hostList').addEventListener('click', (e) => {
   const clearRecent = e.target.closest('[data-recent-clear]');
   if (clearRecent) {
     e.stopPropagation();
-    const id = clearRecent.dataset.recentClear;
-    if (state.hosts.some((x) => x.id === id)) {
-      if (state.recent) delete state.recent[id];
-      state.recentHidden = state.recentHidden || {};
-      state.recentHidden[id] = nowIso();
-      persist(true); renderHosts();
-    }
+    clearRecentHost(clearRecent.dataset.recentClear);
     return;
   }
   const more = e.target.closest('[data-more]');
@@ -878,15 +872,111 @@ const tabs = new Map(); // sid -> tab
 let activeSid = null;
 const openTabs = new Set(); // hostId 集合（用于侧栏高亮）
 let seq = 0;
+let mobilePage = 'control';
+const isMobile = () => window.innerWidth <= 860;
 
 function activeTab() { return activeSid ? tabs.get(activeSid) : null; }
 function activeHost() { const t = activeTab(); return t ? state.hosts.find((h) => h.id === t.hostId) : null; }
 
 function updateKeybar() {
   const t = activeTab();
-  const show = !!(t && t.status === 'connected');
+  const show = !!(t && t.status === 'connected' && (!isMobile() || mobilePage === 'terminal'));
   const bar = $('#keybar');
   if (bar) bar.hidden = !show;
+}
+
+function updateMobileChrome() {
+  const page = mobilePage;
+  document.querySelectorAll('#mobileNav [data-mobile]').forEach((b) => {
+    const key = b.dataset.mobile;
+    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page));
+    b.classList.toggle('active', active);
+  });
+  if (isMobile()) {
+    const tabsBar = $('#tabs');
+    const status = $('#statusbar');
+    if (tabsBar) tabsBar.hidden = page !== 'terminal';
+    if (status) status.hidden = page !== 'terminal';
+    $('#mobileControl').hidden = page !== 'control';
+    $('#connectPage').hidden = page !== 'connect';
+    $('#mePage').hidden = page !== 'me';
+    $('#mobileHostCount').textContent = String(state.hosts.length);
+    $('#mobilePackCount').textContent = String((state.snippets || []).length);
+    $('#mobileKeyCount').textContent = String((state.keys || []).length);
+  }
+  updateKeybar();
+}
+
+function showMobilePage(page) {
+  if (!isMobile()) return;
+  if (page === 'terminal' && !activeTab()) page = 'control';
+  mobilePage = page;
+  for (const t of tabs.values()) t.wrap.classList.toggle('hidden', page !== 'terminal' || t.sid !== activeSid);
+  $('#welcome').hidden = !['hosts', 'packs', 'keys'].includes(page);
+  if (['hosts', 'packs', 'keys'].includes(page)) {
+    setSideView(page);
+    renderSide();
+  } else if (page === 'connect') {
+    renderMobileConnect();
+  } else if (page === 'terminal') {
+    const t = activeTab();
+    if (t) { setTimeout(() => { try { t.fit.fit(); native.resize(t.sid, t.term.cols, t.term.rows); t.term.focus(); } catch {} }, 30); }
+  }
+  updateMobileChrome();
+}
+
+function clearRecentHost(id) {
+  if (!state.hosts.some((x) => x.id === id)) return;
+  if (state.recent) delete state.recent[id];
+  state.recentHidden = state.recentHidden || {};
+  state.recentHidden[id] = nowIso();
+  persist(true);
+  renderHosts();
+  renderMobileConnect();
+}
+
+function renderMobileConnect() {
+  const list = $('#mobileRecentList');
+  if (!list) return;
+  const rows = state.hosts
+    .map((h) => ({ h, at: recentAt(h) }))
+    .filter((x) => x.at)
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    .slice(0, 8);
+  if (!rows.length) {
+    list.innerHTML = '<div class="conn-empty">还没有历史连接。<br>连接过的主机会出现在这里，点右侧 ✕ 可以移除。</div>';
+    return;
+  }
+  list.innerHTML = rows.map(({ h }) => {
+    const os = hostOsKey(h);
+    const label = (OS_ICONS[os] ? OS_ICONS[os].label : 'Linux').toLowerCase();
+    return `<div class="conn-card" data-conn-host="${esc(h.id)}">
+      ${osIcon(os)}
+      <div class="conn-main">
+        <div class="conn-name">${esc(h.name || h.host)}</div>
+        <div class="conn-sub">ssh ${esc(h.username || 'root')} ${esc(label)}</div>
+      </div>
+      <button class="conn-clear" data-conn-clear="${esc(h.id)}" title="从历史连接移除">✕</button>
+    </div>`;
+  }).join('');
+}
+
+function parseQuickConnect(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  const m = raw.match(/^ssh\s+(?:([^\s@]+)@)?([^\s]+)(?:\s+-p\s+(\d+))?$/) || raw.match(/^(?:([^\s@]+)@)?([^\s]+)(?:\s+-p\s+(\d+))?$/);
+  if (!m) return null;
+  return { username: m[1] || 'root', host: m[2], port: Number(m[3] || 22) };
+}
+
+function quickConnect() {
+  const input = $('#quickConnectInput');
+  const parsed = parseQuickConnect(input && input.value);
+  if (!parsed) { toast('格式示例：ssh root@1.2.3.4 -p 22', 'err'); return; }
+  const found = state.hosts.find((h) => String(h.host).toLowerCase() === parsed.host.toLowerCase() && Number(h.port || 22) === parsed.port && String(h.username || 'root') === parsed.username);
+  if (!found) { toast(`没有找到 ${parsed.username}@${parsed.host}:${parsed.port}，请先在「主机」里添加`, 'err'); return; }
+  input.value = '';
+  openHostById(found.id);
 }
 
 function openHostById(hostId) {
@@ -1054,8 +1144,10 @@ $('#btnLocalTerminal').onclick = () => connectLocal();
 function activateTab(sid) {
   const tab = tabs.get(sid); if (!tab) return;
   activeSid = sid;
+  if (isMobile()) mobilePage = 'terminal';
   for (const t of tabs.values()) t.wrap.classList.toggle('hidden', t.sid !== sid);
   $('#welcome').hidden = true;
+  updateMobileChrome();
   updateKeybar();
   renderTabs(); renderHosts();
   setTimeout(() => {
@@ -1081,6 +1173,8 @@ function closeTab(sid) {
     activeSid = null;
     if (next) activateTab(next); else { $('#welcome').hidden = false; $('#statusHost').textContent = '未连接'; $('#statusText').textContent = '就绪'; $('#statusLatency').textContent = ''; }
   }
+  if (isMobile() && tabs.size === 0) { showMobilePage('control'); }
+  else updateMobileChrome();
   updateKeybar();
   renderTabs(); renderHosts();
 }
@@ -1135,7 +1229,7 @@ native.onEvent((ev) => {
       }
       if (ev.status === 'closed') setStatus(host, '连接已断开');
       if (ev.status === 'error' && ev.message) { setStatus(host, ev.message); toast(ev.message, 'err'); }
-      renderTabs(); renderHosts();
+      renderTabs(); renderHosts(); updateKeybar(); updateMobileChrome();
       updateKeybar();
     }
   }
@@ -1506,9 +1600,14 @@ function renderAccount() {
   $('#accountName').textContent = name;
   $('#accountAvatar').textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
   $('#btnSideSync').disabled = !syncApi.usable();
+  const meAvatar = $('#meAvatar'); if (meAvatar) meAvatar.textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
+  const meName = $('#meName'); if (meName) meName.textContent = name;
+  const meBadge = $('#meBadge'); if (meBadge) meBadge.textContent = $('#syncBadge').textContent;
+  const vault = $('#vaultLabel'); if (vault) vault.textContent = cfg.token ? (cfg.username || '云枢空间') : '云枢空间';
 }
 
 function showHomeView(view) {
+  if (isMobile()) { showMobilePage(view || state.sideView); return; }
   activeFilter = '';
   $('#search').value = '';
   setSideView(view || state.sideView);
@@ -1518,9 +1617,10 @@ function showHomeView(view) {
   closeSidebar();
 }
 
-$('#btnAccount').onclick = () => {
+function openAccountPanel() {
   if (syncApi.usable()) settingsModal(); else openSyncModal('login');
-};
+}
+$('#btnAccount').onclick = openAccountPanel;
 $('#btnSideSync').onclick = () => syncApi.full();
 $('#btnWelcomeAdd').onclick = () => {
   if (state.sideView === 'packs') addPack();
@@ -1529,6 +1629,33 @@ $('#btnWelcomeAdd').onclick = () => {
 };
 $('#btnSettings').onclick = () => settingsModal();
 $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
+
+/* ------------------------------ 移动端三页交互 ------------------------------ */
+$('#mobileVault').onclick = openAccountPanel;
+$('#meAccount').onclick = openAccountPanel;
+$('#meSettings').onclick = () => settingsModal();
+$('#meSync').onclick = () => {
+  if (!syncApi.usable()) { toast('登录同步账号后才能同步', 'err'); openSyncModal('login'); return; }
+  syncApi.full();
+};
+$('#meAbout').onclick = () => toast('云枢 SSH v' + (native.appVersion || '1.1.0'));
+$('#btnMobileBack').onclick = () => showMobilePage('control');
+document.querySelectorAll('[data-mobile-side]').forEach((b) => {
+  b.onclick = () => showMobilePage(b.dataset.mobileSide);
+});
+$('#mobileNav').onclick = (e) => {
+  const b = e.target.closest('[data-mobile]'); if (!b) return;
+  showMobilePage(b.dataset.mobile);
+};
+$('#mobileRecentList').onclick = (e) => {
+  const clear = e.target.closest('[data-conn-clear]');
+  if (clear) { e.stopPropagation(); clearRecentHost(clear.dataset.connClear); return; }
+  const card = e.target.closest('[data-conn-host]');
+  if (card) openHostById(card.dataset.connHost);
+};
+$('#quickConnectInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); quickConnect(); }
+});
 $('.side-nav').onclick = (e) => {
   const b = e.target.closest('[data-side]');
   if (!b) return;
@@ -1571,6 +1698,8 @@ renderSide();
 renderAccount();
 renderTabs();
 syncApi.badge();
+if (isMobile()) showMobilePage('control');
+updateMobileChrome();
 setTimeout(() => renderSide(), 0);
 
 (async () => {

@@ -382,3 +382,96 @@ button { cursor: pointer; }
 .empty-recent { padding: 18px 12px; border: 1px dashed #1f2d39; border-radius: 9px; color: #6f8090; font-size: 11.5px; line-height: 1.7; }
 
 #keybar[hidden] { display: none !important; }
+
+/* ---------------- mobile console / connect / me ---------------- */
+@media (max-width: 860px) {
+  #sidebar { display: none !important; }
+  #btnMenu { display: none !important; }
+  #tabs[hidden] { display: none !important; }
+  #statusbar[hidden] { display: none !important; }
+  #main { padding-bottom: calc(62px + env(safe-area-inset-bottom)); }
+
+  .mobile-page {
+    position: absolute; inset: 0; z-index: 13; display: flex; flex-direction: column;
+    background: #05080b; padding: 24px 18px 20px; overflow: auto;
+  }
+  .mobile-page[hidden] { display: none !important; }
+  .mp-title { margin: 0 0 16px; font-size: 24px; font-weight: 700; letter-spacing: .5px; }
+  .mp-title.small { font-size: 18px; }
+  .mp-vault-wrap { display: flex; justify-content: center; padding: 2px 0 22px; }
+  .vault-pill {
+    height: 42px; padding: 0 16px; border-radius: 22px; border: 1px solid #26323d;
+    background: #11161d; color: var(--text); display: inline-flex; align-items: center; gap: 9px;
+    font-size: 15px; font-weight: 650;
+  }
+  .vault-pill svg { width: 18px; height: 18px; fill: none; stroke: #c8d2dc; stroke-width: 1.7; stroke-linejoin: round; }
+  .vault-pill .vault-caret { color: #8d9aa7; font-size: 12px; }
+  .mp-list { border: 1px solid #1b242d; border-radius: 14px; background: #0b1015; overflow: hidden; }
+  .mp-row {
+    width: 100%; min-height: 58px; display: flex; align-items: center; gap: 13px; padding: 8px 15px;
+    border: 0; border-bottom: 1px solid #1a232b; background: transparent; color: var(--text);
+    text-align: left; font-size: 15px;
+  }
+  .mp-row:last-child { border-bottom: 0; }
+  .mp-row:active { background: #111820; }
+  .mp-ico {
+    width: 34px; height: 34px; flex: 0 0 34px; border-radius: 9px; display: grid; place-items: center;
+  }
+  .mp-ico svg { width: 20px; height: 20px; fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .mp-ico.blue { background: #2f7cf6; }
+  .mp-ico.orange { background: #f59e0b; }
+  .mp-ico.red { background: #ef4444; }
+  .mp-ico.slate { background: #1c2834; color: #b9c6d2; font-size: 17px; }
+  .mp-label { flex: 1; font-weight: 500; }
+  .mp-count { color: #65727f; font-size: 12px; }
+  .mp-chev { color: #95a2af; font-size: 20px; line-height: 1; padding-left: 2px; }
+
+  .quick-connect { margin-bottom: 24px; }
+  .quick-connect input {
+    width: 100%; height: 46px; border: 1px solid #1f2a35; border-radius: 24px; background: #11161d;
+    padding: 0 18px; outline: none; font-family: var(--mono); font-size: 13px; color: var(--text);
+  }
+  .quick-connect input::placeholder { color: #667482; }
+  .quick-connect input:focus { border-color: rgba(61,220,151,.45); }
+  .mp-section-title { color: #7d8a97; font-size: 13px; margin: 0 2px 10px; }
+  .conn-list { display: flex; flex-direction: column; gap: 10px; }
+  .conn-card {
+    display: flex; align-items: center; gap: 12px; min-height: 66px; padding: 9px 10px 9px 12px;
+    border: 1px solid #1b242d; border-radius: 13px; background: #0b1015; color: var(--text); text-align: left;
+  }
+  .conn-card:active { background: #121b24; }
+  .conn-card .os-ico { width: 38px; height: 38px; flex: 0 0 38px; border-radius: 10px; }
+  .conn-card .os-ico svg { width: 32px; height: 32px; }
+  .conn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .conn-name { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conn-sub { font-size: 12px; color: #71808e; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conn-clear {
+    width: 34px; height: 34px; flex: 0 0 34px; border: 1px solid #202b36; border-radius: 9px;
+    background: #11171e; color: #95a3af; font-size: 18px; display: grid; place-items: center;
+  }
+  .conn-empty { padding: 28px 12px; text-align: center; color: #71808e; font-size: 13px; line-height: 1.8; }
+
+  .me-account {
+    width: 100%; display: flex; align-items: center; gap: 13px; padding: 14px;
+    border: 1px solid #1b242d; border-radius: 14px; background: #0b1015; color: var(--text); text-align: left;
+    margin-bottom: 18px;
+  }
+  .me-account .avatar { width: 46px; height: 46px; flex: 0 0 46px; border-radius: 12px; font-size: 18px; }
+  .me-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .me-main b { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .me-main span { color: #7b8996; font-size: 12px; }
+
+  .mobile-nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; display: grid !important;
+    grid-template-columns: repeat(3, 1fr); align-items: center;
+    height: calc(56px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+    background: rgba(7,11,16,.96); border-top: 1px solid #1a242d; backdrop-filter: blur(10px);
+  }
+  .mobile-nav button {
+    border: 0; background: transparent; color: #758391; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 4px; height: 100%; font-size: 12px;
+  }
+  .mobile-nav button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .mobile-nav button.active { color: #e8f0f6; }
+  .mobile-nav button.active svg { stroke: #e8f0f6; }
+}
