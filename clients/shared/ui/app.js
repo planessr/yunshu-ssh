@@ -2640,6 +2640,7 @@ $('#termDock').addEventListener('click', async (e) => {
     return;
   }
   if (e.target.closest('#termAdd')) { hostModal(null); return; }
+  if (e.target.closest('#termFiles')) { if (termKbOpen) toggleTermKeyboard(); togglePanel('files'); return; }
   if (e.target.closest('#termKbExpand')) { toggleTermKeyboard(true); return; }
   if (e.target.closest('#termKbToggle')) { toggleTermKeyboard(); return; }
   if (e.target.closest('#termHostClose')) {

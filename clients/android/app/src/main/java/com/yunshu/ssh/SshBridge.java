@@ -26,6 +26,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -51,8 +52,10 @@ public class SshBridge {
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final Map<String, Conn> conns = new ConcurrentHashMap<>();
     private final Map<String, SftpConn> sftpPool = new ConcurrentHashMap<>();
+    private final Map<String, Boolean> shellOnly = new ConcurrentHashMap<>();
 
     private static class Conn {
+        String hostId;
         Session session;
         Channel channel;
         InputStream in;
@@ -63,6 +66,13 @@ public class SshBridge {
         Session session;
         ChannelSftp sftp;
         long lastUse;
+        boolean ownedSession;
+    }
+
+    private static class ShellResult {
+        byte[] out = new byte[0];
+        String err = "";
+        int code = 0;
     }
 
     public SshBridge(Context context, WebView web) {
@@ -129,6 +139,7 @@ public class SshBridge {
         }
 
         Conn c = new Conn();
+        c.hostId = h.optString("id");
         c.session = session;
         c.channel = channel;
         c.in = channel.getInputStream();
@@ -278,9 +289,21 @@ public class SshBridge {
 
     /* ----------------------------- SFTP ----------------------------- */
 
+    private static String sftpKey(JSONObject h) {
+        return h.optString("id") + "|" + h.optString("host") + "|" + h.optInt("port", 22);
+    }
+
+    private Session sessionForHost(JSONObject h) {
+        String id = h.optString("id");
+        if (id.isEmpty()) return null;
+        for (Conn c : conns.values()) {
+            if (c.session != null && c.session.isConnected() && id.equals(c.hostId)) return c.session;
+        }
+        return null;
+    }
+
     private ChannelSftp sftpFor(JSONObject h) throws Exception {
-        String key = h.optString("id") + "|" + h.optString("host") + "|" + h.optInt("port", 22)
-                + "|" + h.optString("updatedAt");
+        String key = sftpKey(h);
         SftpConn cur = sftpPool.get(key);
         if (cur != null) {
             if (cur.sftp.isConnected() && cur.session.isConnected()) {
@@ -288,115 +311,345 @@ public class SshBridge {
                 return cur.sftp;
             }
             sftpPool.remove(key);
+            if (cur.ownedSession) {
+                try { cur.session.disconnect(); } catch (Exception ignored) {}
+            }
         }
-        Session session = openSession(h);
-        ChannelSftp channel = (ChannelSftp) session.openChannel("sftp");
-        channel.connect(15000);
-        SftpConn sc = new SftpConn();
-        sc.session = session;
-        sc.sftp = channel;
-        sc.lastUse = System.currentTimeMillis();
-        sftpPool.put(key, sc);
-        return channel;
+
+        // 优先复用已经连上的终端会话，避免路由器只允许一条 SSH 会话时 SFTP 被顶掉。
+        Session session = sessionForHost(h);
+        boolean owned = false;
+        if (session == null) {
+            session = openSession(h);
+            owned = true;
+        }
+        try {
+            ChannelSftp channel = (ChannelSftp) session.openChannel("sftp");
+            channel.connect(15000);
+            SftpConn sc = new SftpConn();
+            sc.session = session;
+            sc.sftp = channel;
+            sc.lastUse = System.currentTimeMillis();
+            sc.ownedSession = owned;
+            sftpPool.put(key, sc);
+            return channel;
+        } catch (Exception e) {
+            if (owned) {
+                try { session.disconnect(); } catch (Exception ignored) {}
+            }
+            throw e;
+        }
+    }
+
+    private static String shellQuote(String value) {
+        return "'" + (value == null ? "" : value).replace("'", "'\\''") + "'";
+    }
+
+    private static String cdCommand(String dir) {
+        if (dir == null || dir.isEmpty() || ".".equals(dir) || "~".equals(dir)) return "cd ~";
+        if (dir.startsWith("~/")) return "cd \"$HOME\"/" + shellQuote(dir.substring(2));
+        return "cd " + shellQuote(dir);
+    }
+
+    /**
+     * 路由器（OpenWrt/QWRT）常常只带 Dropbear，没有 SFTP 子系统。
+     * 这种情况下改用普通 exec 通道 + BusyBox 命令完成文件读写，终端和文件面板共用同一条 SSH 会话。
+     */
+    private ShellResult runShell(JSONObject h, String command, byte[] input, long maxOut, OutputStream sink) throws Exception {
+        Session session = sessionForHost(h);
+        boolean owned = false;
+        if (session == null) {
+            session = openSession(h);
+            owned = true;
+        }
+        ChannelExec ch = null;
+        ShellResult r = new ShellResult();
+        try {
+            ch = (ChannelExec) session.openChannel("exec");
+            ch.setCommand("export LC_ALL=C; " + command);
+            InputStream in = ch.getInputStream();
+            InputStream err = ch.getErrStream();
+            ch.connect(15000);
+
+            if (input != null) {
+                OutputStream os = ch.getOutputStream();
+                os.write(input);
+                os.flush();
+                os.close();
+            }
+
+            byte[] buf = new byte[8192];
+            int n;
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            while ((n = in.read(buf)) >= 0) {
+                if (n == 0) continue;
+                if (sink != null) {
+                    sink.write(buf, 0, n);
+                } else {
+                    if (maxOut > 0 && bos.size() + n > maxOut) throw new IOException("文件内容过大，无法在当前模式读取");
+                    bos.write(buf, 0, n);
+                }
+            }
+            while ((n = err.read(buf)) >= 0) {
+                if (n > 0) r.err += new String(buf, 0, n, StandardCharsets.UTF_8);
+            }
+            r.out = bos.toByteArray();
+
+            long deadline = System.currentTimeMillis() + 20000;
+            while (System.currentTimeMillis() < deadline) {
+                r.code = ch.getExitStatus();
+                if (r.code != -1 || ch.isClosed()) break;
+                Thread.sleep(20);
+            }
+            if (r.code == -1) r.code = ch.isClosed() ? 0 : -1;
+        } finally {
+            if (ch != null) try { ch.disconnect(); } catch (Exception ignored) {}
+            if (owned && session != null) try { session.disconnect(); } catch (Exception ignored) {}
+        }
+        if (r.code != 0) {
+            String msg = r.err == null ? "" : r.err.trim();
+            throw new IOException(msg.isEmpty() ? ("远程命令执行失败（" + r.code + "）") : msg);
+        }
+        return r;
     }
 
     private void doList(JSONObject req) throws Exception {
         JSONObject h = req.getJSONObject("host");
-        ChannelSftp sftp = sftpFor(h);
-        String target = req.optString("dir", "");
-        if (target.isEmpty() || ".".equals(target) || "~".equals(target)) {
-            target = sftp.realpath(".");
+        String key = sftpKey(h);
+        if (shellOnly.containsKey(key)) { doListShell(req, h); return; }
+        try {
+            ChannelSftp sftp = sftpFor(h);
+            String target = req.optString("dir", "");
+            if (target.isEmpty() || ".".equals(target) || "~".equals(target)) target = sftp.realpath(".");
+            Vector<ChannelSftp.LsEntry> raw = sftp.ls(target);
+            List<ChannelSftp.LsEntry> items = new ArrayList<>();
+            for (ChannelSftp.LsEntry e : raw) {
+                String n = e.getFilename();
+                if (".".equals(n) || "..".equals(n)) continue;
+                items.add(e);
+            }
+            items.sort(Comparator.comparing((ChannelSftp.LsEntry e) -> !e.getAttrs().isDir())
+                    .thenComparing(e -> e.getFilename().toLowerCase()));
+            JSONArray arr = new JSONArray();
+            for (ChannelSftp.LsEntry e : items) {
+                JSONObject o = new JSONObject();
+                o.put("name", e.getFilename());
+                o.put("dir", e.getAttrs().isDir());
+                o.put("size", e.getAttrs().getSize());
+                o.put("mtime", e.getAttrs().getMTime());
+                arr.put(o);
+            }
+            JSONObject out = new JSONObject();
+            out.put("path", target);
+            out.put("mode", "sftp");
+            out.put("entries", arr);
+            ok(req.optString("reqId", ""), out);
+        } catch (Exception e) {
+            shellOnly.put(key, true);
+            doListShell(req, h);
         }
-        Vector<ChannelSftp.LsEntry> raw = sftp.ls(target);
-        List<ChannelSftp.LsEntry> items = new ArrayList<>();
-        for (ChannelSftp.LsEntry e : raw) {
-            String n = e.getFilename();
-            if (".".equals(n) || "..".equals(n)) continue;
-            items.add(e);
+    }
+
+    private void doListShell(JSONObject req, JSONObject h) throws Exception {
+        String dir = req.optString("dir", "");
+        ShellResult r = runShell(h, cdCommand(dir) + " && pwd && echo __YUNSHU_LS__ && ls -lan", null, 8 * 1024 * 1024, null);
+        String text = new String(r.out, StandardCharsets.UTF_8).replace("\r", "");
+        String[] lines = text.split("\n", -1);
+        if (lines.length == 0) throw new IOException("目录读取失败");
+        String path = lines[0].trim();
+        int start = -1;
+        for (int i = 1; i < lines.length; i++) {
+            if ("__YUNSHU_LS__".equals(lines[i].trim())) { start = i + 1; break; }
         }
-        items.sort(Comparator.comparing((ChannelSftp.LsEntry e) -> !e.getAttrs().isDir())
-                .thenComparing(e -> e.getFilename().toLowerCase()));
+        if (start < 0) throw new IOException("目录读取失败");
         JSONArray arr = new JSONArray();
-        for (ChannelSftp.LsEntry e : items) {
+        for (int i = start; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty() || line.startsWith("total ")) continue;
+            String[] cols = line.split("\\s+", 9);
+            if (cols.length < 9 || cols[0].isEmpty()) continue;
+            String name = cols[8];
+            if (".".equals(name) || "..".equals(name)) continue;
+            if (name.contains(" -> ")) name = name.substring(0, name.indexOf(" -> "));
+            boolean isDir = cols[0].charAt(0) == 'd';
+            long size = 0;
+            try { size = Long.parseLong(cols[4]); } catch (Exception ignored) {}
             JSONObject o = new JSONObject();
-            o.put("name", e.getFilename());
-            o.put("dir", e.getAttrs().isDir());
-            o.put("size", e.getAttrs().getSize());
-            o.put("mtime", e.getAttrs().getMTime());
+            o.put("name", name);
+            o.put("dir", isDir);
+            o.put("size", size);
+            o.put("mtime", 0);
             arr.put(o);
         }
         JSONObject out = new JSONObject();
-        out.put("path", target);
+        out.put("path", path);
+        out.put("mode", "shell");
         out.put("entries", arr);
         ok(req.optString("reqId", ""), out);
     }
 
     private void doReadText(JSONObject req) throws Exception {
         JSONObject h = req.getJSONObject("host");
-        ChannelSftp sftp = sftpFor(h);
-        String remote = req.getString("remote");
-        long max = req.optLong("max", 2 * 1024 * 1024);
-        SftpATTRS st = sftp.stat(remote);
-        if (st.getSize() > max) {
-            ok(req.optString("reqId", ""), JSONObject.NULL);
-            return;
-        }
-        byte[] bytes = readAll(sftp.get(remote));
-        for (byte b : bytes) {
-            if (b == 0) {
+        String key = sftpKey(h);
+        if (shellOnly.containsKey(key)) { doReadTextShell(req, h); return; }
+        try {
+            ChannelSftp sftp = sftpFor(h);
+            String remote = req.getString("remote");
+            long max = req.optLong("max", 2 * 1024 * 1024);
+            SftpATTRS st = sftp.stat(remote);
+            if (st.getSize() > max) {
                 ok(req.optString("reqId", ""), JSONObject.NULL);
                 return;
             }
+            byte[] bytes = readAll(sftp.get(remote));
+            if (isBinary(bytes)) { ok(req.optString("reqId", ""), JSONObject.NULL); return; }
+            ok(req.optString("reqId", ""), new String(bytes, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            shellOnly.put(key, true);
+            doReadTextShell(req, h);
         }
+    }
+
+    private void doReadTextShell(JSONObject req, JSONObject h) throws Exception {
+        String remote = req.getString("remote");
+        long max = req.optLong("max", 2 * 1024 * 1024);
+        String sizeText = new String(runShell(h, "test -f " + shellQuote(remote) + " && wc -c < " + shellQuote(remote), null, 4096, null).out, StandardCharsets.UTF_8).trim();
+        long size = 0;
+        try { size = Long.parseLong(sizeText); } catch (Exception ignored) {}
+        if (size > max) { ok(req.optString("reqId", ""), JSONObject.NULL); return; }
+        byte[] bytes = runShell(h, "cat " + shellQuote(remote), null, max + 1024, null).out;
+        if (isBinary(bytes)) { ok(req.optString("reqId", ""), JSONObject.NULL); return; }
         ok(req.optString("reqId", ""), new String(bytes, StandardCharsets.UTF_8));
+    }
+
+    private static boolean isBinary(byte[] bytes) {
+        for (byte b : bytes) if (b == 0) return true;
+        return false;
     }
 
     private void doWriteText(JSONObject req) throws Exception {
         JSONObject h = req.getJSONObject("host");
-        ChannelSftp sftp = sftpFor(h);
+        String key = sftpKey(h);
         String remote = req.getString("remote");
         byte[] bytes = req.optString("text").getBytes(StandardCharsets.UTF_8);
-        sftp.put(new ByteArrayInputStream(bytes), remote, ChannelSftp.OVERWRITE);
-        ok(req.optString("reqId", ""), new JSONObject().put("size", bytes.length));
+        if (shellOnly.containsKey(key)) { doWriteTextShell(h, remote, bytes); ok(req.optString("reqId", ""), new JSONObject().put("size", bytes.length)); return; }
+        try {
+            ChannelSftp sftp = sftpFor(h);
+            sftp.put(new ByteArrayInputStream(bytes), remote, ChannelSftp.OVERWRITE);
+            ok(req.optString("reqId", ""), new JSONObject().put("size", bytes.length));
+        } catch (Exception e) {
+            shellOnly.put(key, true);
+            doWriteTextShell(h, remote, bytes);
+            ok(req.optString("reqId", ""), new JSONObject().put("size", bytes.length));
+        }
+    }
+
+    private void doWriteTextShell(JSONObject h, String remote, byte[] bytes) throws Exception {
+        runShell(h, "cat > " + shellQuote(remote), bytes, 0, null);
     }
 
     private void doMkdir(JSONObject req) throws Exception {
-        sftpFor(req.getJSONObject("host")).mkdir(req.getString("remote"));
+        JSONObject h = req.getJSONObject("host");
+        String key = sftpKey(h);
+        String remote = req.getString("remote");
+        if (!shellOnly.containsKey(key)) {
+            try {
+                sftpFor(h).mkdir(remote);
+                ok(req.optString("reqId", ""), new JSONObject().put("ok", true));
+                return;
+            } catch (Exception e) {
+                shellOnly.put(key, true);
+            }
+        }
+        runShell(h, "mkdir -p " + shellQuote(remote), null, 4096, null);
         ok(req.optString("reqId", ""), new JSONObject().put("ok", true));
     }
 
     private void doRename(JSONObject req) throws Exception {
-        sftpFor(req.getJSONObject("host")).rename(req.getString("from"), req.getString("to"));
+        JSONObject h = req.getJSONObject("host");
+        String key = sftpKey(h);
+        String from = req.getString("from");
+        String to = req.getString("to");
+        if (!shellOnly.containsKey(key)) {
+            try {
+                sftpFor(h).rename(from, to);
+                ok(req.optString("reqId", ""), new JSONObject().put("ok", true));
+                return;
+            } catch (Exception e) {
+                shellOnly.put(key, true);
+            }
+        }
+        runShell(h, "mv " + shellQuote(from) + " " + shellQuote(to), null, 4096, null);
         ok(req.optString("reqId", ""), new JSONObject().put("ok", true));
     }
 
     private void doRemove(JSONObject req) throws Exception {
-        ChannelSftp sftp = sftpFor(req.getJSONObject("host"));
+        JSONObject h = req.getJSONObject("host");
+        String key = sftpKey(h);
         String remote = req.getString("remote");
-        if (req.optBoolean("isDir")) sftp.rmdir(remote);
-        else sftp.rm(remote);
+        boolean isDir = req.optBoolean("isDir");
+        if (!shellOnly.containsKey(key)) {
+            try {
+                ChannelSftp sftp = sftpFor(h);
+                if (isDir) sftp.rmdir(remote); else sftp.rm(remote);
+                ok(req.optString("reqId", ""), new JSONObject().put("ok", true));
+                return;
+            } catch (Exception e) {
+                shellOnly.put(key, true);
+            }
+        }
+        runShell(h, "rm -rf " + shellQuote(remote), null, 4096, null);
         ok(req.optString("reqId", ""), new JSONObject().put("ok", true));
     }
 
     private void doWriteChunk(JSONObject req) throws Exception {
         JSONObject h = req.getJSONObject("host");
-        ChannelSftp sftp = sftpFor(h);
+        String key = sftpKey(h);
         String remote = req.getString("remote");
         byte[] bytes = Base64.decode(req.optString("base64"), Base64.DEFAULT);
-        int mode = req.optInt("offset", 0) == 0 ? ChannelSftp.OVERWRITE : ChannelSftp.APPEND;
-        sftp.put(new ByteArrayInputStream(bytes), remote, mode);
+        int offset = req.optInt("offset", 0);
+        if (!shellOnly.containsKey(key)) {
+            try {
+                ChannelSftp sftp = sftpFor(h);
+                int mode = offset == 0 ? ChannelSftp.OVERWRITE : ChannelSftp.APPEND;
+                sftp.put(new ByteArrayInputStream(bytes), remote, mode);
+                ok(req.optString("reqId", ""), new JSONObject().put("ok", true));
+                return;
+            } catch (Exception e) {
+                shellOnly.put(key, true);
+            }
+        }
+        runShell(h, "cat " + (offset == 0 ? ">" : ">>") + " " + shellQuote(remote), bytes, 0, null);
         ok(req.optString("reqId", ""), new JSONObject().put("ok", true));
     }
 
     private void doDownload(JSONObject req) throws Exception {
-        ChannelSftp sftp = sftpFor(req.getJSONObject("host"));
+        JSONObject h = req.getJSONObject("host");
+        String key = sftpKey(h);
         String remote = req.getString("remote");
         String name = req.optString("name");
         if (name.isEmpty()) name = new File(remote).getName();
-        String safe = name.replaceAll("[\\\\/:*?\"<>|]", "_");
-        SftpATTRS st = sftp.stat(remote);
-        InputStream in = sftp.get(remote);
+        if (!shellOnly.containsKey(key)) {
+            try {
+                ChannelSftp sftp = sftpFor(h);
+                SftpATTRS st = sftp.stat(remote);
+                byte[] bytes = readAll(sftp.get(remote));
+                JSONObject out = saveDownload(name, bytes);
+                out.put("size", st.getSize());
+                ok(req.optString("reqId", ""), out);
+                return;
+            } catch (Exception e) {
+                shellOnly.put(key, true);
+            }
+        }
+        byte[] bytes = runShell(h, "cat " + shellQuote(remote), null, 128L * 1024 * 1024, null).out;
+        JSONObject out = saveDownload(name, bytes);
+        out.put("size", (long) bytes.length);
+        ok(req.optString("reqId", ""), out);
+    }
 
+    private JSONObject saveDownload(String name, byte[] bytes) throws Exception {
+        String safe = name.replaceAll("[\\\\/:*?\"<>|]", "_");
         JSONObject out = new JSONObject();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContentResolver resolver = context.getContentResolver();
@@ -407,8 +660,10 @@ public class SshBridge {
             cv.put(MediaStore.Downloads.IS_PENDING, 1);
             Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
             if (uri == null) throw new Exception("无法创建下载文件");
-            OutputStream os = resolver.openOutputStream(uri);
-            copy(in, os);
+            try (OutputStream os = resolver.openOutputStream(uri)) {
+                if (os == null) throw new Exception("无法写入下载文件");
+                os.write(bytes);
+            }
             cv.clear();
             cv.put(MediaStore.Downloads.IS_PENDING, 0);
             resolver.update(uri, cv, null, null);
@@ -417,12 +672,12 @@ public class SshBridge {
             File dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             if (dir == null) dir = context.getFilesDir();
             File f = new File(dir, safe);
-            FileOutputStream os = new FileOutputStream(f);
-            copy(in, os);
+            try (FileOutputStream os = new FileOutputStream(f)) {
+                os.write(bytes);
+            }
             out.put("path", f.getAbsolutePath());
         }
-        out.put("size", st.getSize());
-        ok(req.optString("reqId", ""), out);
+        return out;
     }
 
     private static byte[] readAll(InputStream in) throws Exception {
