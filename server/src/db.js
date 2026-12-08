@@ -134,7 +134,9 @@ function migrate(db) {
     ['max_hosts', 'INTEGER NOT NULL DEFAULT 5'],
     ['max_devices', 'INTEGER NOT NULL DEFAULT 2'],
     ['disabled', 'INTEGER NOT NULL DEFAULT 0'],
-    ['expires_at', 'TEXT']
+    ['expires_at', 'TEXT'],
+    ['nickname', 'TEXT'],
+    ['email', 'TEXT']
   ];
   for (const [name, def] of add) {
     if (!cols.includes(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${def}`);

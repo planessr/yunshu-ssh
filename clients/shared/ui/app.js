@@ -170,7 +170,9 @@ const syncApi = {
       throw new Error('同步登录已失效，请在设置里重新登录');
     }
     if (res.status >= 400 && res.status !== 409) {
-      throw new Error((res.data && res.data.error) || ('同步失败 HTTP ' + res.status));
+      const err = new Error((res.data && res.data.error) || ('同步失败 HTTP ' + res.status));
+      err.status = res.status;
+      throw err;
     }
     return res;
   },
@@ -1070,7 +1072,7 @@ function updateMobileChrome() {
   const page = mobilePage;
   document.querySelectorAll('#mobileNav [data-mobile]').forEach((b) => {
     const key = b.dataset.mobile;
-    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page)) || (key === 'me' && page === 'settings');
+    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page)) || (key === 'me' && ['settings', 'account'].includes(page));
     b.classList.toggle('active', active);
   });
   if (isMobile()) {
@@ -1082,6 +1084,7 @@ function updateMobileChrome() {
     $('#connectPage').hidden = page !== 'connect';
     $('#mePage').hidden = page !== 'me';
     $('#settingsPage').hidden = page !== 'settings';
+    $('#accountPage').hidden = page !== 'account';
     $('#mobileHostCount').textContent = String(state.hosts.length);
     $('#mobilePackCount').textContent = String((state.snippets || []).length);
     $('#mobileKeyCount').textContent = String((state.keys || []).length);
@@ -1102,6 +1105,8 @@ function showMobilePage(page) {
     renderMobileConnect();
   } else if (page === 'settings') {
     renderSettingsPage();
+  } else if (page === 'account') {
+    renderAccountPage();
   } else if (page === 'terminal') {
     const t = activeTab();
     if (t) { setTimeout(() => { try { t.fit.fit(); native.resize(t.sid, t.term.cols, t.term.rows); t.term.focus(); } catch {} }, 30); }
@@ -1712,10 +1717,7 @@ function settingsModal() {
     };
     $('#btnSyncLogin').onclick = () => { close(); openSyncModal(); };
     $('#btnSyncNow').onclick = () => { close(); syncApi.full(); };
-    $('#btnSyncOut').onclick = async () => {
-      if (!cfg.token) return toast('当前未登录');
-      cfg.token = ''; cfg.username = ''; cfg.serverUpdatedAt = ''; persist(true); syncApi.stopAuto(); syncApi.badge(); close(); toast('已退出同步');
-    };
+    $('#btnSyncOut').onclick = () => { if (!cfg.token) return toast('当前未登录'); close(); logoutAccount(); };
     $('#btnExport').onclick = async () => {
       const res = await native.exportBackup(JSON.stringify(snapshot(), null, 2));
       if (res && res.path) toast('备份已保存到 ' + res.path, 'ok');
@@ -1778,15 +1780,301 @@ function openSyncModal(mode = 'login', preset = {}) {
 function toggleSidebar() { $('#sidebar').classList.toggle('open'); }
 function closeSidebar() { if (window.innerWidth <= 860) $('#sidebar').classList.remove('open'); }
 
+/* ------------------------------ 我的账户 ------------------------------ */
+function accountUsername() {
+  const cfg = state.settings.sync || {};
+  return String((cfg.account && cfg.account.user && cfg.account.user.username) || cfg.username || '');
+}
+
+function accountPlanLabel(plan) {
+  return plan === 'pro' ? 'Pro' : plan === 'free' ? 'Free' : plan === 'custom' ? '自定义' : (plan || 'Free');
+}
+
+function accountDate(value) {
+  if (!value) return '长期有效';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+  return d.toISOString().slice(0, 10);
+}
+
+function accountDisplayData() {
+  const cfg = state.settings.sync || {};
+  const a = cfg.account || {};
+  const u = a.user || {};
+  const username = String(u.username || cfg.username || '');
+  const plan = u.plan || 'pro';
+  const isAdmin = !!u.isAdmin;
+  const hostLimit = isAdmin || plan === 'custom' ? '不限' : String(u.maxHosts || (plan === 'pro' ? 50 : 5));
+  const deviceLimit = isAdmin || plan === 'custom' ? '不限' : String(u.maxDevices || (plan === 'pro' ? 5 : 2));
+  const snippetCount = (state.snippets || []).reduce((n, p) => n + ((p.commands || []).length), 0);
+  const hostsUsed = Math.max(Number(a.usage && a.usage.hosts) || 0, state.hosts.length);
+  const devicesUsed = Math.max(1, Number(a.usage && a.usage.devices) || 0);
+  return {
+    username,
+    nickname: u.nickname || (username.includes('@') ? username.split('@')[0] : username) || '未登录',
+    email: u.email || (username.includes('@') ? username : '未绑定邮箱'),
+    plan,
+    planLabel: accountPlanLabel(plan),
+    isPro: plan === 'pro' || plan === 'custom' || isAdmin,
+    expiresAt: u.expiresAt ? accountDate(u.expiresAt) : '长期有效',
+    hostLimit,
+    deviceLimit,
+    hostsUsed,
+    devicesUsed,
+    snippetsUsed: snippetCount,
+    keysUsed: (state.keys || []).length,
+    retention: plan === 'free' ? '7 天' : '30 天',
+    error: cfg.accountError || '',
+    loading: !!cfg.accountLoading
+  };
+}
+
+function renderAccountPage() {
+  const body = $('#accountBody');
+  if (!body) return;
+  const a = accountDisplayData();
+  const avatar = `<span class="acct-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg></span>`;
+  const crown = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l4 3 4-6 4 6 4-3-2 10H6z"/></svg>`;
+  const row = (label, value) => `<div class="acct-usage-row"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+  const planClass = a.isPro ? 'pro' : 'free';
+  body.innerHTML = `
+    <div class="acct-hero">${avatar}</div>
+    <section class="acct-card">
+      <div class="acct-field"><span class="acct-label">昵称</span><div class="acct-value">${esc(a.nickname)}</div></div>
+      <div class="acct-field"><span class="acct-label">邮箱</span><div class="acct-value">${esc(a.email)}</div></div>
+      <div class="acct-field"><span class="acct-label">当前计划</span><div><span class="acct-plan ${planClass}">${a.isPro ? crown : ''}${esc(a.planLabel)}</span></div></div>
+      <div class="acct-field acct-expire"><span class="acct-label">到期时间</span>
+        <div class="acct-expire-row"><b>${esc(a.expiresAt)}</b><button class="acct-renew" data-acct="renew">↻ 续费当前套餐</button></div>
+      </div>
+    </section>
+    <section class="acct-card">
+      <h2 class="acct-card-title">云端用量</h2>
+      ${row('云端主机', `已用 ${a.hostsUsed} · ${a.hostLimit}`)}
+      ${row('云端快捷指令', `已用 ${a.snippetsUsed} · 不限`)}
+      ${row('云端端口转发', '已用 0 · 不限')}
+      ${row('云端密钥', `已用 ${a.keysUsed} · 不限`)}
+      ${row('同步设备', `${a.devicesUsed} / ${a.deviceLimit}`)}
+      ${row('会话日志', `保留 ${a.retention}`)}
+      <button class="acct-wide" data-acct="plans">查看套餐</button>
+    </section>
+    <div class="acct-card acct-links">
+      <button class="settings-row" data-acct="devices">
+        <span class="set-ico blue">▤</span>
+        <span class="set-main"><b>设备管理</b><span>管理当前账号登录过的设备</span></span>
+        <span class="set-chev">›</span>
+      </button>
+      <button class="settings-row" data-acct="password">
+        <span class="set-ico blue">◈</span>
+        <span class="set-main"><b>修改密码</b><span>修改登录密码并退出其他设备</span></span>
+        <span class="set-chev">›</span>
+      </button>
+    </div>
+    ${a.error ? `<div class="acct-notice">${esc(a.error)}</div>` : ''}
+    <button class="acct-logout" data-acct="logout">退出登录</button>
+    <button class="acct-delete" data-acct="delete">删除账户</button>
+  `;
+}
+
+async function refreshAccountPage() {
+  if (!syncApi.usable()) return;
+  const cfg = state.settings.sync;
+  cfg.accountLoading = true;
+  try {
+    const me = await syncApi.request('/api/me', 'GET');
+    cfg.account = Object.assign({}, cfg.account || {}, (me && me.data) || {});
+    cfg.accountError = '';
+    cfg.accountFetchedAt = nowIso();
+    persist(true);
+  } catch (e) {
+    cfg.accountError = e.status === 401 ? '登录已失效，请重新登录同步账号' : ('账户资料读取失败：' + e.message);
+    persist(true);
+  }
+  cfg.accountLoading = false;
+  renderAccount();
+  if (mobilePage === 'account') renderAccountPage();
+}
+
+function openAccountPage() {
+  if (!syncApi.usable()) return openSyncModal('login');
+  showMobilePage('account');
+  renderAccountPage();
+  refreshAccountPage();
+}
+
+function planModal(renew) {
+  const a = accountDisplayData();
+  const pro = a.isPro;
+  openModal(`<h2>${renew ? '续费当前套餐' : '我的套餐'}</h2>
+    <div class="sub">当前账号：${esc(a.username || '未登录')}<br>到期时间：${esc(a.expiresAt)}</div>
+    <div class="plan-box ${pro ? 'active' : ''}">
+      <div class="plan-head"><b>${pro ? 'Pro 专业版' : 'Free 免费版'}</b><span class="acct-plan ${pro ? 'pro' : 'free'}">${pro ? '当前套餐' : '当前套餐'}</span></div>
+      <div class="plan-lines">
+        <div><span>云端主机</span><b>${esc(a.hostLimit)}</b></div>
+        <div><span>同步设备</span><b>${esc(a.deviceLimit)}</b></div>
+        <div><span>快捷指令 / 密钥 / 端口转发</span><b>不限</b></div>
+        <div><span>会话日志</span><b>保留 ${esc(a.retention)}</b></div>
+      </div>
+    </div>
+    <div class="sub" style="margin-top:14px">套餐续期和升级由管理员统一处理。把账号发给管理员即可开通或续费。</div>
+    <div class="modal-actions"><button class="ghost" id="planClose">关闭</button><button class="primary" id="planCopy">复制账号</button></div>`, (close) => {
+    $('#planClose').onclick = close;
+    $('#planCopy').onclick = () => {
+      try { native.clipboardWrite(a.username); toast('账号已复制：' + a.username, 'ok'); }
+      catch { toast('账号：' + a.username); }
+    };
+  });
+}
+
+function deviceTitle(d) {
+  if (d.name) return d.name;
+  const p = String(d.platform || '').replace(/^client:/, '');
+  if (/android/i.test(p)) return '安卓设备';
+  if (/win/i.test(p)) return 'Windows 客户端';
+  if (/mac/i.test(p)) return 'macOS 客户端';
+  if (/ios/i.test(p)) return 'iPhone';
+  return '未命名设备';
+}
+
+async function loadAccountDevices() {
+  const q = '?device=' + encodeURIComponent(state.deviceId || '');
+  try {
+    const r = await syncApi.request('/api/account/devices' + q, 'GET');
+    return { source: 'account', rows: Array.isArray(r.data) ? r.data : [] };
+  } catch (e) {
+    if (e.status !== 404) throw e;
+  }
+  try {
+    const r = await syncApi.request('/api/devices' + q, 'GET');
+    return { source: 'legacy', rows: Array.isArray(r.data) ? r.data : [] };
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    return { source: 'legacy', rows: [] };
+  }
+}
+
+async function deviceManagerModal() {
+  let result;
+  try { result = await loadAccountDevices(); }
+  catch (e) { return toast('设备列表读取失败：' + e.message, 'err'); }
+  const rows = result.rows.slice();
+  if (!rows.some((d) => d.current || d.id === state.deviceId)) {
+    rows.unshift({ id: state.deviceId, name: '当前设备', platform: native.platform, lastSeen: nowIso(), online: 1, current: true });
+  }
+  const list = rows.map((d) => {
+    const current = d.current || d.id === state.deviceId;
+    const online = d.online || d.current;
+    return `<div class="dev-row">
+      <span class="dev-ico">${/android/i.test(String(d.platform || '')) ? '▣' : '▤'}</span>
+      <span class="dev-main"><b>${esc(deviceTitle(d))}${current ? ' <i class="dev-current">当前</i>' : ''}</b>
+        <span>${online ? '<em class="dev-online">在线</em>' : '最近在线'} · ${esc(fmtTime(d.lastSeen || d.last_seen) || '未知时间')}</span>
+      </span>
+      ${current ? '' : `<button class="dev-del" data-device-del="${esc(d.id)}">移除</button>`}
+    </div>`;
+  }).join('');
+  openModal(`<h2>设备管理</h2>
+    <div class="sub">这里显示当前同步账号登录过的设备。移除后该设备需要重新登录。</div>
+    <div class="dev-list" id="devList">${list || '<div class="sub">暂无登录设备</div>'}</div>
+    <div class="modal-actions"><button class="primary" id="devClose">关闭</button></div>`, (close) => {
+    $('#devClose').onclick = close;
+    const box = $('#devList');
+    if (box) box.onclick = async (e) => {
+      const btn = e.target.closest('[data-device-del]');
+      if (!btn) return;
+      const id = btn.dataset.deviceDel;
+      if (!(await confirmBox('移除设备', '移除后该设备上的同步登录会失效，需要重新登录。', '移除'))) return;
+      try {
+        const base = result.source === 'account' ? '/api/account/devices/' : '/api/devices/';
+        await syncApi.request(base + encodeURIComponent(id), 'DELETE');
+        toast('设备已移除', 'ok');
+        deviceManagerModal();
+      } catch (err) { toast('移除失败：' + err.message, 'err'); }
+    };
+  });
+}
+
+function changePasswordModal() {
+  openModal(`<h2>修改密码</h2>
+    <div class="sub">修改成功后，其他已登录设备会被退出，当前设备保持登录。</div>
+    <div class="field"><label>当前密码</label><input id="pwOld" type="password" autocomplete="current-password"></div>
+    <div class="field"><label>新密码</label><input id="pwNew" type="password" autocomplete="new-password"></div>
+    <div class="field"><label>确认新密码</label><input id="pwNew2" type="password" autocomplete="new-password"></div>
+    <div class="modal-actions"><button class="ghost" id="pwCancel">取消</button><button class="primary" id="pwSave">保存</button></div>`, (close) => {
+    $('#pwCancel').onclick = close;
+    $('#pwSave').onclick = async () => {
+      const oldPassword = $('#pwOld').value;
+      const newPassword = $('#pwNew').value;
+      if (!oldPassword) return toast('请填写当前密码', 'err');
+      if (!newPassword || newPassword.length < 8) return toast('新密码至少 8 位', 'err');
+      if (newPassword !== $('#pwNew2').value) return toast('两次输入的新密码不一致', 'err');
+      const btn = $('#pwSave'); btn.disabled = true; btn.textContent = '保存中…';
+      try {
+        await syncApi.request('/api/password', 'POST', { oldPassword, newPassword });
+        close(); toast('密码已修改，其他设备已退出登录', 'ok');
+      } catch (e) { toast('修改失败：' + e.message, 'err'); btn.disabled = false; btn.textContent = '保存'; }
+    };
+  });
+}
+
+function afterAccountDeleted() {
+  syncApi.stopAuto();
+  localStorage.removeItem(KEY);
+  state = DEFAULTS();
+  persist(true);
+  for (const sid of [...tabs.keys()]) closeTab(sid);
+  renderSide(); renderAccount(); renderTabs(); syncApi.badge();
+  showMobilePage('me');
+  toast('账户已删除');
+}
+
+function deleteAccountModal() {
+  openModal(`<h2>删除账户</h2>
+    <div class="sub danger-text">此操作会永久删除服务器上的账号、主机、快捷指令、密钥和同步数据，无法恢复。</div>
+    <div class="field"><label>输入登录密码确认</label><input id="delPwd" type="password" autocomplete="current-password"></div>
+    <div class="modal-actions"><button class="ghost" id="delCancel">取消</button><button class="danger" id="delOk">永久删除</button></div>`, (close) => {
+    $('#delCancel').onclick = close;
+    $('#delOk').onclick = async () => {
+      const password = $('#delPwd').value;
+      if (!password) return toast('请输入登录密码', 'err');
+      const btn = $('#delOk'); btn.disabled = true; btn.textContent = '删除中…';
+      try {
+        await syncApi.request('/api/account/delete', 'POST', { password });
+        close(); afterAccountDeleted();
+      } catch (e) {
+        if (e.status === 404) toast('同步服务版本过旧，暂时无法删除账户，请联系管理员', 'err');
+        else toast('删除失败：' + e.message, 'err');
+        btn.disabled = false; btn.textContent = '永久删除';
+      }
+    };
+  });
+}
+
+async function logoutAccount() {
+  if (!syncApi.usable()) return toast('当前未登录');
+  if (!(await confirmBox('退出登录', '退出后本机同步登录失效，本地主机配置仍然保留。', '退出登录'))) return;
+  try { await syncApi.request('/api/logout', 'POST', {}); } catch {}
+  const cfg = state.settings.sync;
+  cfg.token = ''; cfg.username = ''; cfg.serverUpdatedAt = ''; cfg.account = null; cfg.accountError = '';
+  persist(true); syncApi.stopAuto(); syncApi.badge();
+  showMobilePage('me');
+  toast('已退出登录');
+}
+
 function renderAccount() {
   const cfg = state.settings.sync || {};
-  const name = cfg.token ? (cfg.username || '已登录') : '未登录';
+  const a = cfg.account || {};
+  const u = a.user || {};
+  const name = cfg.token ? (u.nickname || u.username || cfg.username || '已登录') : '未登录';
   $('#accountName').textContent = name;
   $('#accountAvatar').textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
   $('#btnSideSync').disabled = !syncApi.usable();
   const meName = $('#meName'); if (meName) meName.textContent = name;
-  const meBadge = $('#meBadge'); if (meBadge) { meBadge.textContent = cfg.token ? 'PRO' : '本地模式'; meBadge.className = 'me-badge ' + (cfg.token ? 'pro' : 'local'); }
-  const vault = $('#vaultLabel'); if (vault) vault.textContent = cfg.token ? (cfg.username || '云枢空间') : '云枢空间';
+  const meBadge = $('#meBadge');
+  if (meBadge) {
+    const plan = u.plan || 'pro';
+    meBadge.textContent = cfg.token ? accountPlanLabel(plan).toUpperCase() : '本地模式';
+    meBadge.className = 'me-badge ' + (cfg.token ? (plan === 'free' ? 'free' : 'pro') : 'local');
+  }
+  const vault = $('#vaultLabel'); if (vault) vault.textContent = cfg.token ? (u.nickname || cfg.username || '云枢空间') : '云枢空间';
 }
 
 function showHomeView(view) {
@@ -1814,8 +2102,20 @@ $('#btnSettings').onclick = () => settingsModal();
 $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
 
 /* ------------------------------ 移动端三页交互 ------------------------------ */
-$('#mobileVault').onclick = openAccountPanel;
-$('#meAccount').onclick = openAccountPanel;
+$('#mobileVault').onclick = () => { if (isMobile()) openAccountPage(); else openAccountPanel(); };
+$('#meAccount').onclick = () => { if (isMobile()) openAccountPage(); else openAccountPanel(); };
+$('#btnAccountBack').onclick = () => showMobilePage('me');
+$('#accountBody').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-acct]');
+  if (!btn) return;
+  const act = btn.dataset.acct;
+  if (act === 'renew') return planModal(true);
+  if (act === 'plans') return planModal(false);
+  if (act === 'devices') return deviceManagerModal();
+  if (act === 'password') return changePasswordModal();
+  if (act === 'logout') return logoutAccount();
+  if (act === 'delete') return deleteAccountModal();
+});
 $('#meSettings').onclick = () => { if (isMobile()) showMobilePage('settings'); else settingsModal(); };
 $('#meFeedback').onclick = () => toast('反馈入口还在接入中');
 $('#meAbout').onclick = () => toast('云枢 SSH v' + (native.appVersion || '1.1.0'));

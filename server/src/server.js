@@ -72,7 +72,8 @@ function currentUser(req) {
   return {
     id: u.id, username: u.username, isAdmin: !!u.is_admin, token: tok, session: s,
     plan: u.plan || 'free', maxHosts: u.max_hosts || 5, maxDevices: u.max_devices || 2,
-    disabled: !!u.disabled, expiresAt: u.expires_at || null
+    disabled: !!u.disabled, expiresAt: u.expires_at || null,
+    nickname: u.nickname || '', email: u.email || ''
   };
 }
 
@@ -277,7 +278,7 @@ app.get('/api/me', requireAuth, (req, res) => {
     user: {
       id: req.user.id, username: req.user.username, isAdmin: req.user.isAdmin,
       plan: req.user.plan, maxHosts: req.user.maxHosts, maxDevices: req.user.maxDevices,
-      expiresAt: req.user.expiresAt
+      expiresAt: req.user.expiresAt, nickname: req.user.nickname || '', email: req.user.email || ''
     },
     usage: userUsage(req.user.id),
     prefs: readPrefs(req.user.id),
@@ -291,6 +292,24 @@ app.post('/api/password', requireAuth, (req, res) => {
   if (!newPassword || newPassword.length < 8) return res.status(400).json({ error: '新密码至少 8 位' });
   db.run('UPDATE users SET pwd_hash = ? WHERE id = ?', hashPassword(newPassword), req.user.id);
   db.run('DELETE FROM auth_sessions WHERE user_id = ? AND token <> ?', req.user.id, req.user.token);
+  res.json({ ok: true });
+});
+
+/* 用户自助删除账号：校验密码后删除该账号的全部云端数据 */
+app.post('/api/account/delete', requireAuth, (req, res) => {
+  const { password } = req.body || {};
+  const u = db.get('SELECT * FROM users WHERE id = ?', req.user.id);
+  if (!u || !verifyPassword(String(password || ''), u.pwd_hash)) return res.status(400).json({ error: '密码不正确' });
+  const uid = req.user.id;
+  db.run('DELETE FROM auth_sessions WHERE user_id = ?', uid);
+  db.run('DELETE FROM devices WHERE user_id = ?', uid);
+  db.run('DELETE FROM hosts WHERE user_id = ?', uid);
+  db.run('DELETE FROM history WHERE user_id = ?', uid);
+  db.run('DELETE FROM transfers WHERE user_id = ?', uid);
+  db.run('DELETE FROM sync_blobs WHERE user_id = ?', uid);
+  db.run('DELETE FROM prefs WHERE user_id = ?', uid);
+  db.run('DELETE FROM invite_codes WHERE created_by = ?', uid);
+  db.run('DELETE FROM users WHERE id = ?', uid);
   res.json({ ok: true });
 });
 
@@ -576,6 +595,30 @@ app.get('/api/transfers', requireAuth, (req, res) => {
 app.delete('/api/transfers', requireAuth, (req, res) => {
   db.run('DELETE FROM transfers WHERE user_id = ? AND status <> ?', req.user.id, 'running');
   broadcast(req.user.id, 'transfers.cleared', {});
+  res.json({ ok: true });
+});
+
+/* 客户端账号设备：按登录令牌的 device_id 聚合，HTTP 客户端也能看到设备列表 */
+app.get('/api/account/devices', requireAuth, (req, res) => {
+  const current = String(req.query.device || '');
+  const rows = db.all(
+    "SELECT device_id, ip, ua, created_at, last_seen FROM auth_sessions WHERE user_id = ? AND device_id <> '' ORDER BY last_seen DESC",
+    req.user.id);
+  const map = new Map();
+  for (const r of rows) {
+    if (!map.has(r.device_id)) {
+      const ua = String(r.ua || '');
+      const platform = ua.replace(/^client:/, '') || 'unknown';
+      const name = /android/i.test(platform) ? '安卓设备' : /win/i.test(platform) ? 'Windows 客户端' : /mac/i.test(platform) ? 'macOS 客户端' : /ios/i.test(platform) ? 'iPhone' : '未命名设备';
+      map.set(r.device_id, { id: r.device_id, name, platform, lastSeen: r.last_seen, createdAt: r.created_at, ip: r.ip, online: 0, current: r.device_id === current });
+    }
+  }
+  res.json([...map.values()]);
+});
+app.delete('/api/account/devices/:id', requireAuth, (req, res) => {
+  const id = String(req.params.id || '');
+  db.run('DELETE FROM auth_sessions WHERE user_id = ? AND device_id = ?', req.user.id, id);
+  db.run('DELETE FROM devices WHERE user_id = ? AND id = ?', req.user.id, id);
   res.json({ ok: true });
 });
 
