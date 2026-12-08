@@ -100,6 +100,15 @@ resolve_source() {
   fi
 }
 
+server_ip() {
+  local ip
+  ip="$(curl -fsS --max-time 3 https://api.ipify.org 2>/dev/null || true)"
+  if [[ -z "$ip" ]]; then
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  fi
+  printf '%s' "${ip:-服务器IP}"
+}
+
 do_install() {
   ensure_base
   local src
@@ -110,12 +119,13 @@ do_install() {
   write_unit
   systemctl restart "$SERVICE"
   sleep 1
-  show_status
-  echo ""
-  msg "安装完成"
-  echo "  数据目录：${APP_DIR}/data（webssh.db 与 master.key 要一起备份）"
-  echo "  日志：journalctl -u ${SERVICE} -f"
-  echo "  公网使用请配置 HTTPS 反向代理，再在客户端填这个地址。"
+  if systemctl is-active --quiet "$SERVICE"; then
+    msg "安装完成，服务运行中"
+  else
+    warn "安装完成，但服务未运行，请查看：journalctl -u ${SERVICE} -n 30"
+  fi
+  echo "  后台访问：http://$(server_ip):${PORT}"
+  echo "  首次打开创建管理员账号"
 }
 
 download_latest() {
@@ -150,6 +160,7 @@ do_update() {
   sleep 1
   show_status
   msg "更新完成，数据未改动"
+  echo "  后台访问：http://$(server_ip):${PORT}"
 }
 
 do_restart() {
