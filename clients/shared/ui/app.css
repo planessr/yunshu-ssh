@@ -1117,3 +1117,39 @@ body.desktop-nav .desktop-page-title { display: none; }
 body.desktop-nav #mobileControl .desktop-page-title { display: block; margin-bottom: 18px; }
 @keyframes syncSpin { to { transform: rotate(360deg); } }
 @keyframes syncPop { from { transform: scale(.6); opacity: .4; } to { transform: scale(1); opacity: 1; } }
+
+/* ---------------- 更新提示 / 下载进度 ---------------- */
+.update-dot {
+  width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #3ddc97;
+  box-shadow: 0 0 0 2px rgba(61,220,151,.14), 0 0 8px rgba(61,220,151,.75);
+  animation: updatePulse 1.4s ease-in-out infinite;
+}
+.update-dot[hidden] { display: none !important; }
+.update-arrow {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+  color: #3ddc97; font-size: 21px; font-weight: 800; line-height: 1;
+  text-shadow: 0 0 10px rgba(61,220,151,.5);
+  animation: updateBounce 1.1s ease-in-out infinite;
+}
+.update-notes {
+  margin-top: 14px; max-height: 38vh; overflow-y: auto; padding: 12px 14px;
+  border: 1px solid #1c2833; border-radius: 10px; background: #0a0f14;
+  color: #b8c6d2; font-size: 12px; line-height: 1.8; word-break: break-word;
+}
+.update-progress {
+  height: 8px; margin-top: 16px; border-radius: 5px; background: #1b2731; overflow: hidden;
+}
+.update-progress i { display: block; width: 0; height: 100%; border-radius: 5px; background: #3ddc97; transition: width .2s ease; }
+.update-pct { margin-top: 7px; color: #3ddc97; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.about-brand { display: flex; align-items: center; gap: 13px; padding: 16px 0 10px; }
+.about-logo {
+  width: 48px; height: 48px; flex: 0 0 48px; border-radius: 12px; display: grid; place-items: center;
+  background: linear-gradient(145deg, #184b3b, #0e3a2c); color: #7df0bd; font-size: 22px; font-weight: 700;
+  border: 1px solid rgba(61,220,151,.25);
+}
+.about-brand-text { display: flex; flex-direction: column; gap: 3px; }
+.about-brand-text b { color: #f1f6fa; font-size: 16px; }
+.about-brand-text span { color: #7d8a97; font-size: 11.5px; }
+.about-tip { margin-top: 16px; color: #7b8996; font-size: 11.5px; line-height: 1.8; }
+@keyframes updatePulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.86); } }
+@keyframes updateBounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }

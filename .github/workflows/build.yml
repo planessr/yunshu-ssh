@@ -103,6 +103,8 @@ jobs:
           name: yunshu-ssh-android-signed
           path: artifacts/android
       - name: Prepare release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p out
           cp artifacts/portable/*.zip "out/yunshu-ssh-windows-${RELEASE_VERSION}.zip"
@@ -114,7 +116,8 @@ jobs:
           cp server/scripts/install.sh out/install.sh
           cd out
           sha256sum * > "SHA256SUMS-${RELEASE_VERSION}.txt"
-          VERSION="$RELEASE_VERSION" RUN="$GITHUB_RUN_NUMBER" REPO="$GITHUB_REPOSITORY" TAG="$RELEASE_TAG" node ../scripts/make-update-json.js
+          NOTES="$(gh release view "$RELEASE_TAG" --json body --jq '.body' | awk '/^## 资产/{exit} {print}')"
+          VERSION="$RELEASE_VERSION" RUN="$GITHUB_RUN_NUMBER" REPO="$GITHUB_REPOSITORY" TAG="$RELEASE_TAG" NOTES="$NOTES" node ../scripts/make-update-json.js
           ls -lh
       - name: Upload every build to the existing release
         env:

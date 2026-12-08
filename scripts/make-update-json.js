@@ -19,6 +19,7 @@ function info(name) {
 const manifest = {
   version,
   build: run,
+  notes: (process.env.NOTES || '').trim(),
   publishedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
   android: Object.assign({ versionCode: run }, info(`yunshu-ssh-${version}.apk`)),
   windows: Object.assign({ build: run }, info(`yunshu-ssh-setup-${version}.exe`)),

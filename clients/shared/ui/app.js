@@ -320,7 +320,7 @@ const syncApi = {
 
 /* ------------------------------ 客户端更新 ------------------------------ */
 const UPDATE_CHECK_KEY = 'yunshu.update.checkedAt';
-const updateState = { status: 'idle', info: null, progress: 0, error: '' };
+const updateState = { status: 'idle', info: null, progress: 0, error: '', modalOpen: false };
 const hasUpdater = () => !!(native && native.updateCheck && native.updateInstall);
 const fmtBytesShort = (n) => {
   const v = Number(n || 0);
@@ -336,23 +336,93 @@ function updateSummary() {
   if (st === 'installing') return '安装器已打开，请按系统提示完成安装';
   if (st === 'available') {
     const i = updateState.info || {};
-    return '发现新版本' + (i.version ? ' v' + i.version : '') + (i.build ? ' · build ' + i.build : '') + (i.size ? ' · ' + fmtBytesShort(i.size) : '') + '，点击更新';
+    return '发现新版本' + (i.version ? ' v' + i.version : '') + (i.build ? ' · 构建 ' + i.build : '') + (i.size ? ' · ' + fmtBytesShort(i.size) : '') + '，点击查看';
   }
   if (st === 'latest') return '已是最新版本';
   if (st === 'error') return '检查失败：' + (updateState.error || '请检查网络');
-  return state.settings.autoUpdate === false ? '自动检查已关闭，可手动检查' : '启动时自动检查，也可以手动检查';
+  return state.settings.autoUpdate === false ? '自动检查已关闭，可手动检查' : '进入 APP 时自动检查，也可以手动检查';
 }
 function updateExtra() {
   if (updateState.status === 'checking' || updateState.status === 'download') return '<span class="sync-spin"></span>';
-  if (updateState.status === 'available') return '<span class="set-chev">↓</span>';
+  if (updateState.status === 'available') return '<span class="update-arrow" title="有新版本">↑</span>';
   return '<span class="set-chev">›</span>';
+}
+function renderAboutPage() {
+  const body = $('#aboutBody');
+  if (!body) return;
+  const v = native.appVersion || '1.1.0';
+  const b = native.build || 0;
+  body.innerHTML = `
+    <div class="about-brand">
+      <span class="about-logo">云</span>
+      <span class="about-brand-text"><b>云枢 SSH</b><span>版本 v${esc(v)}${b ? ' · 构建 ' + esc(String(b)) : ''}</span></span>
+    </div>
+    <section class="settings-section">
+      <div class="set-title">更新</div>
+      <div class="set-group">
+        ${settingsRow('autoUpdate', 'green', '↻', '每次启动自动检查', state.settings.autoUpdate === false ? '已关闭，只能手动检查' : '已开启，进入 APP 时检查，并每 12 小时检查一次', `<span class="set-switch ${state.settings.autoUpdate === false ? '' : 'on'}"></span>`)}
+        ${settingsRow('update', 'green', '⇪', '检查更新', updateSummary(), updateExtra())}
+      </div>
+    </section>
+    <div class="about-tip">更新会在 APP 内下载并校验安装包，完成后调用系统安装器，不会跳到浏览器。安装包覆盖安装，主机、密钥和设置都会保留。</div>`;
 }
 function refreshUpdateUI() {
   renderAccount();
+  const dot = $('#meAboutDot');
+  if (dot) dot.hidden = updateState.status !== 'available';
   if (mobilePage === 'settings') {
     const body = $('#settingsBody'); const top = body ? body.scrollTop : 0;
     renderSettingsPage();
     if (body) body.scrollTop = top;
+  }
+  if (mobilePage === 'about') {
+    const body = $('#aboutBody'); const top = body ? body.scrollTop : 0;
+    renderAboutPage();
+    if (body) body.scrollTop = top;
+  }
+  syncUpdateProgress();
+}
+function formatUpdateNotes(notes) {
+  return esc(String(notes || '')).replace(/^### (.+)$/gm, '<b style="color:#e8f0f6;font-size:13px">$1</b>').replace(/^## (.+)$/gm, '<b style="color:#e8f0f6;font-size:13px">$1</b>').replace(/^\s*- /gm, '• ');
+}
+function showUpdateModal(info) {
+  if (updateState.modalOpen || updateState.status === 'download' || updateState.status === 'installing') return;
+  updateState.modalOpen = true;
+  const i = info || updateState.info || {};
+  const notes = String(i.notes || '').trim() || '本次更新优化了客户端体验，建议尽快安装。';
+  openModal(`<h2>发现新版本${i.version ? ' v' + esc(i.version) : ''}${i.build ? '<span style="font-size:11px;color:#7d8a97;font-weight:400"> · 构建 ' + esc(String(i.build)) + '</span>' : ''}</h2>
+    <div class="sub">${i.size ? esc(fmtBytesShort(i.size)) + ' · ' : ''}先下载并校验，再交给系统安装器；覆盖安装会保留现有数据。</div>
+    <div class="update-notes">${formatUpdateNotes(notes).replace(/\n/g, '<br>')}</div>
+    <div class="modal-actions"><button class="ghost" id="upLater">稍后</button><button class="primary" id="upNow">立即更新</button></div>`,
+  (close) => {
+    updateState.modalOpen = false;
+    const later = $('#upLater'); const now = $('#upNow');
+    if (later) later.onclick = () => close();
+    if (now) now.onclick = () => { close(); installAppUpdate(); };
+  });
+}
+function showUpdateProgress() {
+  if (updateState.modalOpen) { syncUpdateProgress(); return; }
+  updateState.modalOpen = true;
+  openModal(`<h2>正在更新云枢 SSH</h2>
+    <div class="sub" id="upStage">正在连接更新服务器…</div>
+    <div class="update-progress"><i id="upBar"></i></div>
+    <div class="update-pct" id="upPct">0%</div>
+    <div class="modal-actions"><button class="ghost" id="upHide">收起</button></div>`,
+  (close) => {
+    updateState.modalOpen = false;
+    const hide = $('#upHide');
+    if (hide) hide.onclick = () => close();
+  });
+  syncUpdateProgress();
+}
+function syncUpdateProgress() {
+  const bar = $('#upBar'); const pct = $('#upPct'); const stage = $('#upStage');
+  if (bar) bar.style.width = Math.max(0, Math.min(100, Number(updateState.progress || 0))) + '%';
+  if (pct) pct.textContent = Math.round(Number(updateState.progress || 0)) + '%';
+  if (stage) {
+    if (updateState.status === 'installing') stage.textContent = '下载完成，正在打开安装器…';
+    else if (updateState.status === 'download') stage.textContent = updateState.progress > 0 ? '正在下载安装包，请保持 APP 打开…' : '正在连接更新服务器…';
   }
 }
 async function checkAppUpdate(silent) {
@@ -365,7 +435,10 @@ async function checkAppUpdate(silent) {
     updateState.info = info || {};
     updateState.status = info && info.available ? 'available' : 'latest';
     localStorage.setItem(UPDATE_CHECK_KEY, String(Date.now()));
-    if (info && info.available && !silent) toast('发现新版本 ' + (info.version || '') + '，可在设置中更新', 'ok');
+    if (info && info.available) {
+      if (!silent) toast('发现新版本 ' + (info.version || ''), 'ok');
+      showUpdateModal(info);
+    }
   } catch (e) {
     updateState.status = 'error';
     updateState.error = e.message || '检查失败';
@@ -379,12 +452,16 @@ async function installAppUpdate() {
   updateState.status = 'download';
   updateState.progress = 0;
   refreshUpdateUI();
+  showUpdateProgress();
   try {
     await native.updateInstall();
     updateState.status = 'installing';
+    updateState.progress = 100;
     refreshUpdateUI();
   } catch (e) {
     const msg = e.message || '安装失败';
+    if (updateState.modalOpen) closeModal();
+    updateState.modalOpen = false;
     if (msg.indexOf('允许') >= 0 && msg.indexOf('安装') >= 0) {
       updateState.status = 'available';
       updateState.error = msg;
@@ -411,8 +488,6 @@ function scheduleUpdateTimer() {
 }
 function maybeAutoCheckUpdate() {
   if (!hasUpdater() || state.settings.autoUpdate === false) return;
-  const last = Number(localStorage.getItem(UPDATE_CHECK_KEY) || 0);
-  if (Date.now() - last < 12 * 3600 * 1000) { scheduleUpdateTimer(); return; }
   setTimeout(() => checkAppUpdate(true), 1800);
   scheduleUpdateTimer();
 }
@@ -1238,7 +1313,7 @@ function updateMobileChrome() {
   const page = mobilePage;
   document.querySelectorAll('#mobileNav [data-mobile]').forEach((b) => {
     const key = b.dataset.mobile;
-    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page)) || (key === 'me' && ['settings', 'account'].includes(page));
+    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page)) || (key === 'me' && ['settings', 'account', 'about'].includes(page));
     b.classList.toggle('active', active);
   });
   $('#mobileHostCount').textContent = String(state.hosts.length);
@@ -1254,6 +1329,7 @@ function updateMobileChrome() {
     $('#mePage').hidden = page !== 'me';
     $('#settingsPage').hidden = page !== 'settings';
     $('#accountPage').hidden = page !== 'account';
+    $('#aboutPage').hidden = page !== 'about';
     const dock = $('#termDock');
     if (dock) dock.hidden = true;
     if ($('#main')) $('#main').classList.toggle('terminal-mode', page === 'terminal');
@@ -1271,6 +1347,7 @@ function updateMobileChrome() {
     $('#mePage').hidden = page !== 'me';
     $('#settingsPage').hidden = page !== 'settings';
     $('#accountPage').hidden = page !== 'account';
+    $('#aboutPage').hidden = page !== 'about';
     const dock = $('#termDock');
     const showDock = page === 'terminal' && !!activeTab();
     if (dock) { dock.hidden = !showDock; if (showDock) renderTermDock(); }
@@ -1296,6 +1373,8 @@ function showMobilePage(page) {
     renderSettingsPage();
   } else if (page === 'account') {
     renderAccountPage();
+  } else if (page === 'about') {
+    renderAboutPage();
   } else if (page === 'terminal') {
     const t = activeTab();
     if (t) { setTimeout(() => { try { t.fit.fit(); native.resize(t.sid, t.term.cols, t.term.rows); t.term.focus(); } catch {} }, 30); }
@@ -2398,8 +2477,25 @@ $('#accountBody').addEventListener('click', (e) => {
 });
 $('#meSettings').onclick = () => { if (isMobile() || desktopNavMode) showMobilePage('settings'); else settingsModal(); };
 $('#meFeedback').onclick = () => toast('反馈入口还在接入中');
-$('#meAbout').onclick = () => toast('云枢 SSH v' + (native.appVersion || '1.1.0'));
+$('#meAbout').onclick = () => { if (isMobile() || desktopNavMode) showMobilePage('about'); else toast('云枢 SSH v' + (native.appVersion || '1.1.0')); };
 $('#btnSettingsBack').onclick = () => showMobilePage('me');
+$('#btnAboutBack').onclick = () => showMobilePage('me');
+$('#aboutBody').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-set]');
+  if (!btn) return;
+  const act = btn.dataset.set;
+  if (act === 'autoUpdate') {
+    state.settings.autoUpdate = state.settings.autoUpdate === false;
+    persist(); scheduleUpdateTimer(); renderAboutPage();
+    if (state.settings.autoUpdate) checkAppUpdate(false);
+    toast(state.settings.autoUpdate ? '自动检查更新已开启' : '自动检查更新已关闭', 'ok');
+    return;
+  }
+  if (act === 'update') {
+    if (updateState.status === 'available') showUpdateModal(updateState.info);
+    else checkAppUpdate(false);
+  }
+});
 $('#settingsBody').addEventListener('click', (e) => {
   const fs = e.target.closest('[data-fs]');
   if (fs) { state.settings.fontSize = Number(fs.dataset.fs); persist(); applyTermSettings(); renderSettingsPage(); return; }
@@ -2465,7 +2561,7 @@ window.YunshuBack = function () {
   const sidebar = $('#sidebar');
   if (sidebar && sidebar.classList.contains('open')) { sidebar.classList.remove('open'); return 'handled'; }
   if (!isMobile()) return 'exit';
-  if (mobilePage === 'settings' || mobilePage === 'account') { showMobilePage('me'); return 'handled'; }
+  if (mobilePage === 'settings' || mobilePage === 'account' || mobilePage === 'about') { showMobilePage('me'); return 'handled'; }
   if (mobilePage === 'terminal') {
     const back = mobilePreviousPage || 'connect';
     mobilePreviousPage = null;
