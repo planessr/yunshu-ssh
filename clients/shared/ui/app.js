@@ -615,13 +615,57 @@ async function connectHost(host) {
     if (sel) native.setSelection(sel);
   });
 
-  // 终端里 Ctrl+Shift+C / Ctrl+Shift+V
+  // 终端复制/粘贴：Windows 支持 Ctrl+C（有选中时复制，无选中继续发送 SIGINT）、Ctrl+V
+  const copyTermSelection = () => {
+    const s = term.getSelection();
+    if (!s) return false;
+    native.clipboardWrite(s);
+    return true;
+  };
+  const pasteIntoTerm = () => {
+    native.clipboardRead().then((t) => { if (t) term.paste(String(t)); });
+  };
+
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
-    if (e.ctrlKey && e.shiftKey && (e.key === 'C' || e.key === 'c')) { const s = term.getSelection(); if (s) native.clipboardWrite(s); return false; }
-    if (e.ctrlKey && e.shiftKey && (e.key === 'V' || e.key === 'v')) { native.clipboardRead().then((t) => t && native.write(sid, t)); return false; }
+    const key = String(e.key || '').toLowerCase();
+    const desktop = native.platform === 'desktop';
+    const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
+
+    // 保留 Ctrl+Shift+C / Ctrl+Shift+V
+    if (ctrl && e.shiftKey && key === 'c') { e.preventDefault(); copyTermSelection(); return false; }
+    if (ctrl && e.shiftKey && key === 'v') { e.preventDefault(); pasteIntoTerm(); return false; }
+
+    // Windows 习惯：Ctrl+C 有选中就复制；没有选中时放行，让终端发送中断信号
+    if (desktop && ctrl && !e.shiftKey) {
+      if (key === 'c') {
+        if (copyTermSelection()) { e.preventDefault(); return false; }
+        return true;
+      }
+      if (key === 'v') { e.preventDefault(); pasteIntoTerm(); return false; }
+    }
+
+    // Windows 终端常用：Ctrl+Insert 复制、Shift+Insert 粘贴
+    if (desktop && key === 'insert') {
+      if (e.ctrlKey && !e.shiftKey) { e.preventDefault(); copyTermSelection(); return false; }
+      if (e.shiftKey && !e.ctrlKey) { e.preventDefault(); pasteIntoTerm(); return false; }
+    }
     return true;
   });
+
+  // 右键菜单：复制 / 粘贴 / 全选
+  if (native.platform === 'desktop' && native.showTerminalMenu) {
+    wrap.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      native.showTerminalMenu({ hasSelection: !!term.getSelection() });
+    });
+    native.onTerminalAction((action) => {
+      if (activeSid !== sid) return;
+      if (action === 'copy') copyTermSelection();
+      else if (action === 'paste') pasteIntoTerm();
+      else if (action === 'selectAll') term.selectAll();
+    });
+  }
 
   activateTab(sid);
   renderHosts();

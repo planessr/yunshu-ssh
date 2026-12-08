@@ -24,6 +24,12 @@ contextBridge.exposeInMainWorld('yunshu', {
   setSelection: () => {},
   clipboardRead: () => ipcRenderer.invoke('clipboard:read'),
   clipboardWrite: (text) => ipcRenderer.invoke('clipboard:write', text),
+  showTerminalMenu: (opts) => ipcRenderer.invoke('terminal:menu', opts),
+  onTerminalAction: (cb) => {
+    const handler = (_e, action) => cb(action);
+    ipcRenderer.on('terminal:action', handler);
+    return () => ipcRenderer.off('terminal:action', handler);
+  },
 
   sftp: {
     list: (host, dir) => ipcRenderer.invoke('sftp:list', { host, dir }),

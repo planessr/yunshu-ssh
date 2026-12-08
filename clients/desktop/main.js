@@ -4,7 +4,7 @@ const fs = require('fs');
 const ssh = require('./ssh');
 const sftp = require('./sftp');
 
-const VERSION = '1.0.0';
+const VERSION = require('./package.json').version;
 let win = null;
 
 function createWindow() {
@@ -62,8 +62,10 @@ app.whenReady().then(() => {
       submenu: [
         { role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' },
         { type: 'separator' },
-        { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' },
-        { role: 'selectAll', label: '全选' }
+        { role: 'cut', label: '剪切', registerAccelerator: false },
+        { role: 'copy', label: '复制', registerAccelerator: false },
+        { role: 'paste', label: '粘贴', registerAccelerator: false },
+        { role: 'selectAll', label: '全选', registerAccelerator: false }
       ]
     },
     {
@@ -128,6 +130,17 @@ ipcMain.handle('sync:request', async (e, { url, method, path: p, token, body }) 
 
 ipcMain.handle('clipboard:read', () => clipboard.readText());
 ipcMain.handle('clipboard:write', (e, text) => { clipboard.writeText(String(text || '')); });
+
+ipcMain.handle('terminal:menu', (e, opts = {}) => {
+  const target = BrowserWindow.fromWebContents(e.sender);
+  const menu = Menu.buildFromTemplate([
+    { label: '复制', enabled: !!opts.hasSelection, click: () => e.sender.send('terminal:action', 'copy') },
+    { label: '粘贴', click: () => e.sender.send('terminal:action', 'paste') },
+    { type: 'separator' },
+    { label: '全选', click: () => e.sender.send('terminal:action', 'selectAll') }
+  ]);
+  menu.popup({ window: target });
+});
 
 ipcMain.handle('backup:export', async (e, json) => {
   const stamp = new Date().toISOString().slice(0, 10);
