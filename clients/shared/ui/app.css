@@ -890,9 +890,8 @@ button { cursor: pointer; }
 
 @media (max-width: 860px) {
   .term-toolbar button svg {
-    width: 21px; height: 21px; display: block;
+    width: 22px; height: 22px; display: block;
     fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
   }
-  .term-toolbar button[data-term-tool="history"] svg { width: 22px; height: 22px; }
-  .term-toolbar .td-emoji { display: block; font-size: 22px; line-height: 1; transform: translateY(-1px); }
+  .term-toolbar button[data-term-tool="theme"] svg circle { fill: currentColor; stroke: none; }
 }
