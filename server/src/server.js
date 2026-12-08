@@ -330,6 +330,8 @@ function syncStats(uid) {
 function onlineDeviceIds(uid) {
   const ids = new Set();
   for (const c of wsClients) if (c.userId === uid && c.deviceId) ids.add(c.deviceId);
+  const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  for (const r of db.all("SELECT DISTINCT device_id FROM auth_sessions WHERE user_id = ? AND device_id <> '' AND last_seen >= ?", uid, cutoff)) ids.add(r.device_id);
   return ids;
 }
 function userUsage(uid) {
@@ -389,6 +391,14 @@ function snippetMeta(payload) {
   }));
 }
 
+function deviceInfo(ua, known = {}) {
+  const clientName = String(ua || '').replace(/^client:/, '').trim();
+  const label = clientName || '';
+  const platform = String(known.platform || (/android|安卓/i.test(label) ? 'android' : /win|Windows/i.test(label) ? 'windows' : /mac|macOS/i.test(label) ? 'macos' : /ios|iphone|iPhone/i.test(label) ? 'ios' : 'unknown'));
+  const name = known.name || label || (/android/i.test(platform) ? '安卓设备' : /win/i.test(platform) ? 'Windows 客户端' : /mac/i.test(platform) ? 'macOS 客户端' : /ios/i.test(platform) ? 'iPhone' : '未命名设备');
+  return { name, platform };
+}
+
 function deviceListFor(uid) {
   const known = new Map(db.all('SELECT * FROM devices WHERE user_id = ?', uid).map((d) => [d.id, d]));
   const rows = db.all("SELECT device_id, ip, ua, created_at, last_seen FROM auth_sessions WHERE user_id = ? AND device_id <> '' ORDER BY last_seen DESC", uid);
@@ -396,10 +406,9 @@ function deviceListFor(uid) {
   for (const r of rows) {
     if (!sessions.has(r.device_id)) {
       const d = known.get(r.device_id) || {};
-      const platform = String(d.platform || (r.ua || '').replace(/^client:/, '') || 'unknown');
-      const name = d.name || (/android/i.test(platform) ? '安卓设备' : /win/i.test(platform) ? 'Windows 客户端' : /mac/i.test(platform) ? 'macOS 客户端' : /ios/i.test(platform) ? 'iPhone' : '未命名设备');
+      const info = deviceInfo(r.ua, d);
       sessions.set(r.device_id, {
-        id: r.device_id, name, platform, ip: r.ip || '', ua: r.ua || '',
+        id: r.device_id, name: info.name, platform: info.platform, ip: r.ip || '', ua: r.ua || '',
         createdAt: d.created_at || r.created_at, lastSeen: r.last_seen,
         online: onlineDeviceIds(uid).has(r.device_id)
       });
@@ -479,8 +488,8 @@ app.post('/api/redeem', requireAuth, (req, res) => {
 app.get('/api/admin/overview', requireAuth, adminOnly, (req, res) => {
   const total = db.get('SELECT COUNT(*) AS c FROM users').c;
   const disabled = db.get('SELECT COUNT(*) AS c FROM users WHERE disabled = 1').c;
-  const online = new Set([...wsClients].filter((c) => c.deviceId).map((c) => c.userId + ':' + c.deviceId)).size;
-  const paid = db.get('SELECT COUNT(*) AS c FROM users WHERE plan <> \'free\' AND (plan_expires_at IS NULL OR plan_expires_at > ?)', now()).c;
+  const online = db.get("SELECT COUNT(*) AS c FROM (SELECT DISTINCT user_id, device_id FROM auth_sessions WHERE device_id <> '' AND last_seen >= ?)", new Date(Date.now() - 5 * 60 * 1000).toISOString()).c;
+  const paid = db.get('SELECT COUNT(*) AS c FROM users WHERE is_admin = 0 AND plan <> \'free\' AND (plan_expires_at IS NULL OR plan_expires_at > ?)', now()).c;
   const codes = db.get('SELECT COUNT(*) AS c FROM redeem_codes WHERE revoked = 0 AND used < max_uses AND (expires_at IS NULL OR expires_at > ?)', now()).c;
   const redeemed = db.get('SELECT COUNT(*) AS c FROM redeem_logs WHERE created_at > ?', new Date(Date.now() - 30 * 864e5).toISOString()).c;
   const expiring = db.get('SELECT COUNT(*) AS c FROM users WHERE plan_expires_at IS NOT NULL AND plan_expires_at > ? AND plan_expires_at < ?', now(), new Date(Date.now() + 7 * 864e5).toISOString()).c;
@@ -722,10 +731,8 @@ app.get('/api/account/devices', requireAuth, (req, res) => {
   const map = new Map();
   for (const r of rows) {
     if (!map.has(r.device_id)) {
-      const ua = String(r.ua || '');
-      const platform = ua.replace(/^client:/, '') || 'unknown';
-      const name = /android/i.test(platform) ? '安卓设备' : /win/i.test(platform) ? 'Windows 客户端' : /mac/i.test(platform) ? 'macOS 客户端' : /ios/i.test(platform) ? 'iPhone' : '未命名设备';
-      map.set(r.device_id, { id: r.device_id, name, platform, lastSeen: r.last_seen, createdAt: r.created_at, ip: r.ip, online: onlineDeviceIds(req.user.id).has(r.device_id) ? 1 : 0, current: r.device_id === current });
+      const info = deviceInfo(r.ua);
+      map.set(r.device_id, { id: r.device_id, name: info.name, platform: info.platform, lastSeen: r.last_seen, createdAt: r.created_at, ip: r.ip, online: onlineDeviceIds(req.user.id).has(r.device_id) ? 1 : 0, current: r.device_id === current });
     }
   }
   res.json([...map.values()]);
