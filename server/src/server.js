@@ -230,7 +230,7 @@ app.post('/api/token', (req, res) => {
   if (blocked) return res.status(403).json({ error: blocked });
 
   const did = String(deviceId || '').slice(0, 64);
-  if (did && !u.is_admin) {
+  if (did) {
     const known = db.all(
       "SELECT DISTINCT device_id FROM auth_sessions WHERE user_id = ? AND ua LIKE 'client:%' AND device_id <> ''",
       u.id);
@@ -787,7 +787,7 @@ app.put('/api/sync', requireAuth, (req, res) => {
     return res.status(409).json({ error: '版本冲突', updatedAt: row.updated_at, blob: decrypt(row.data, key) });
   }
   const limit = planLimits(db.get('SELECT * FROM users WHERE id = ?', req.user.id));
-  if (!req.user.isAdmin && hosts.length > limit.maxHosts && hosts.length > prevStats.hosts) {
+  if (hosts.length > limit.maxHosts && hosts.length > prevStats.hosts) {
     return res.status(403).json({ error: `当前套餐最多保存 ${limit.maxHosts} 台主机，请升级套餐或删除旧主机` });
   }
   const stamp = now();

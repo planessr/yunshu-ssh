@@ -2305,9 +2305,8 @@ function accountDisplayData() {
   const username = String(u.username || cfg.username || '');
   const plan = u.plan || 'free';
   const planName = u.planName || accountPlanLabel(plan);
-  const isAdmin = !!u.isAdmin;
-  const hostLimit = isAdmin ? '不限' : String(u.maxHosts || 5);
-  const deviceLimit = isAdmin ? '不限' : String(u.maxDevices || 2);
+  const hostLimit = String(u.maxHosts || 5);
+  const deviceLimit = String(u.maxDevices || 2);
   const snippetCount = (state.snippets || []).reduce((n, p) => n + ((p.commands || []).length), 0);
   const hostsUsed = Math.max(Number(a.usage && a.usage.hosts) || 0, state.hosts.length);
   const devicesUsed = Math.max(1, Number(a.usage && a.usage.devices) || 0);
@@ -2318,7 +2317,7 @@ function accountDisplayData() {
     plan,
     planName,
     planLabel: (plan === 'pro' || plan === 'free' || plan === 'custom') ? accountPlanLabel(plan) : planName,
-    isPro: plan !== 'free' || isAdmin,
+    isPro: plan !== 'free',
     expiresAt: u.planExpiresAt ? accountDate(u.planExpiresAt) : (plan === 'free' ? '长期有效' : (u.expiresAt ? accountDate(u.expiresAt) : '长期有效')),
     hostLimit,
     deviceLimit,
