@@ -19,7 +19,11 @@ if (!native) {
 const DEFAULTS = () => ({
   hosts: [], deletedHosts: [], history: [], transfers: [], snippets: [], deletedPacks: [], keys: [], deletedKeys: [], sideView: 'hosts', recent: {}, recentHidden: {},
   deviceId: 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
-  settings: { fontSize: 13, sync: { url: '', token: '', username: '', lastSyncAt: '', serverUpdatedAt: '' } }
+  settings: {
+    fontSize: 13, theme: 'classic', cursorStyle: 'block', scrollback: 1000,
+    heartbeat: 30, backgroundRefresh: true, keybarKeys: [0,1,2,3,4,5,6,7,8,9,10,11],
+    sync: { url: '', token: '', username: '', lastSyncAt: '', serverUpdatedAt: '' }
+  }
 });
 
 let state = load();
@@ -50,6 +54,28 @@ function persist(immediate) {
 }
 const uid = () => 'h_' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 const nowIso = () => new Date().toISOString();
+const TERM_THEMES = {
+  classic: { label: '经典黑绿', bg: '#05080b', fg: '#d7e2ea', cursor: '#3ddc97', selection: '#1f3a2e', bars: ['#3ddc97','#58a6ff','#e3b341','#ff7b72'] },
+  midnight: { label: '深海蓝', bg: '#07101d', fg: '#d5e4f7', cursor: '#60a5fa', selection: '#17335a', bars: ['#60a5fa','#a78bfa','#34d399','#fbbf24'] },
+  paper: { label: '纸张白', bg: '#f4f2ec', fg: '#30363b', cursor: '#167d5a', selection: '#cfe3d8', bars: ['#0f766e','#2563eb','#b45309','#dc2626'] },
+  amber: { label: '琥珀', bg: '#120d06', fg: '#f0d8a8', cursor: '#f5b84d', selection: '#3a2a12', bars: ['#f5b84d','#fb923c','#f87171','#a3e635'] },
+  ocean: { label: '青蓝', bg: '#04141a', fg: '#c9edf5', cursor: '#22d3ee', selection: '#0e3a45', bars: ['#22d3ee','#38bdf8','#818cf8','#f472b6'] }
+};
+const FS_LEVELS = [12, 13, 14, 15, 16];
+const CURSOR_STYLES = [['block','方块'],['underline','下划线'],['bar','竖线']];
+const SCROLLBACKS = [1000, 2000, 5000];
+const HEARTBEATS = [15, 30, 60];
+function termTheme() {
+  const t = TERM_THEMES[state.settings.theme] || TERM_THEMES.classic;
+  return { background: t.bg, foreground: t.fg, cursor: t.cursor, selectionBackground: t.selection };
+}
+function currentKeybarKeys() {
+  const raw = state.settings.keybarKeys;
+  if (!Array.isArray(raw)) return KEYS.map((_, i) => i);
+  const valid = raw.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < KEYS.length);
+  return valid.length ? [...new Set(valid)] : [0,1,2,3,4,5,6,7,8,9,10,11];
+}
+
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtSize = (n) => {
   if (n == null || isNaN(n)) return '';
@@ -768,6 +794,133 @@ function hostMenu(id, anchor) {
   };
 }
 
+
+/* ------------------------------ 移动端设置页 ------------------------------ */
+function fmtBytes(n) {
+  if (!n) return '0 KB';
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function localBytes() {
+  try { return new Blob([localStorage.getItem(KEY) || '']).size; } catch { return 0; }
+}
+
+function applyTermSettings() {
+  const s = state.settings;
+  for (const t of tabs.values()) {
+    try {
+      t.term.options.fontSize = Number(s.fontSize || 13);
+      t.term.options.cursorStyle = s.cursorStyle || 'block';
+      t.term.options.scrollback = Number(s.scrollback || 1000);
+      t.term.options.theme = termTheme();
+      t.fit.fit();
+      native.resize(t.sid, t.term.cols, t.term.rows);
+    } catch {}
+  }
+}
+
+function settingsRow(act, iconCls, icon, title, value, extra) {
+  return `<button class="settings-row" data-set="${act}">
+    <span class="set-ico ${iconCls}">${icon}</span>
+    <span class="set-main"><b>${title}</b><span>${value}</span></span>
+    ${extra || '<span class="set-chev">›</span>'}
+  </button>`;
+}
+
+function renderSettingsPage() {
+  const body = $('#settingsBody');
+  if (!body) return;
+  const s = state.settings;
+  const fsButtons = FS_LEVELS.map((n) => `<button data-fs="${n}" class="${Number(s.fontSize) === n ? 'active' : ''}"><span style="font-size:${10 + (n - 12) * 1.4}px">Aa</span></button>`).join('');
+  const swatches = Object.entries(TERM_THEMES).map(([key, t]) => `<button data-theme="${key}" class="theme-swatch ${s.theme === key || (!s.theme && key === 'classic') ? 'active' : ''}" title="${t.label}" style="--sw-bg:${t.bg};--sw-fg:${t.fg}">
+      <i style="background:${t.bars[0]}"></i><i style="background:${t.bars[1]}"></i><i style="background:${t.bars[2]}"></i><i style="background:${t.bars[3]}"></i>
+    </button>`).join('');
+  const cursorLabel = (CURSOR_STYLES.find(([k]) => k === (s.cursorStyle || 'block')) || CURSOR_STYLES[0])[1];
+  const bgOn = s.backgroundRefresh !== false;
+  body.innerHTML = `
+    <section class="settings-section">
+      <div class="set-title">常规</div>
+      <div class="set-group">
+        ${settingsRow('language', 'blue', '🌐', '语言', '简体中文')}
+      </div>
+    </section>
+    <section class="settings-section">
+      <div class="set-title">终端设置</div>
+      <div class="set-group terminal-group">
+        <div class="fs-picker" id="fsPicker">${fsButtons}</div>
+        <div class="theme-picker" id="themePicker">${swatches}</div>
+        ${settingsRow('font', 'coral', 'Aa', '终端字体', 'JetBrains Mono')}
+        ${settingsRow('cursor', 'green', 'T', '光标样式', cursorLabel)}
+        ${settingsRow('emulation', 'blue', '&lt;/&gt;', '仿真类型', 'xterm-256color')}
+        ${settingsRow('scrollback', 'orange', '≣', '缓冲区大小', Number(s.scrollback || 1000) + '行')}
+        ${settingsRow('heartbeat', 'pink', '◷', '心跳间隔', Number(s.heartbeat || 30) + 's')}
+        ${settingsRow('customKeyboard', 'blue', '⌨', '自定义键盘', '编辑终端输入面板的扩展按键分组')}
+        ${settingsRow('keybar', 'purple', '⚯', '键盘快捷键栏', '编辑终端键盘顶部的一行快捷按键')}
+      </div>
+    </section>
+    <section class="settings-section">
+      <div class="set-title">会话设置</div>
+      <div class="set-group">
+        ${settingsRow('background', 'green', '↻', '后台刷新', '为终端会话延长保活时间', `<span class="set-switch ${bgOn ? 'on' : ''}"></span>`)}
+      </div>
+    </section>
+    <section class="settings-section">
+      <div class="set-title">存储管理</div>
+      <div class="set-group">
+        ${settingsRow('storage', 'purple', '▤', '本地存储', '管理本地存储数据（' + fmtBytes(localBytes()) + '）')}
+      </div>
+    </section>`;
+}
+
+async function wipeLocalData() {
+  if (!(await confirmBox('清空本地数据', '将删除本机保存的主机、密码、历史和传输记录（服务器上的同步数据不受影响）。', '清空'))) return false;
+  localStorage.removeItem(KEY);
+  state = DEFAULTS();
+  persist(true);
+  for (const sid of [...tabs.keys()]) closeTab(sid);
+  renderSide(); renderAccount(); renderTabs(); syncApi.badge();
+  showMobilePage('control');
+  toast('已清空本地数据');
+  return true;
+}
+
+function openStorageManager() {
+  openModal(`<h2>本地存储</h2>
+    <div class="sub">本机当前占用约 ${fmtBytes(localBytes())}。清空后只影响这台设备，服务器上的同步数据不会删除。</div>
+    <div class="info-list" style="padding:0">
+      <div class="info-row"><span>主机</span><span>${state.hosts.length} 台</span></div>
+      <div class="info-row"><span>快捷指令</span><span>${(state.snippets || []).length} 个指令包</span></div>
+      <div class="info-row"><span>密钥</span><span>${(state.keys || []).length} 个</span></div>
+    </div>
+    <div class="modal-actions"><button class="ghost" id="stCancel">关闭</button><button class="danger ghost" id="stWipe">清空本地数据</button></div>`, (close) => {
+    $('#stCancel').onclick = close;
+    $('#stWipe').onclick = async () => { const done = await wipeLocalData(); if (done) close(); };
+  });
+}
+
+function keybarConfigModal() {
+  const selected = currentKeybarKeys();
+  const checks = KEYS.map(([label], i) => `<label class="key-option"><input type="checkbox" value="${i}" ${selected.includes(i) ? 'checked' : ''} /><span>${esc(label)}</span></label>`).join('');
+  openModal(`<h2>键盘快捷键栏</h2>
+    <div class="sub">勾选终端连接后显示在键盘上方的按键，左右滑动可以查看全部。</div>
+    <div class="key-options" id="keyOptions">${checks}</div>
+    <div class="modal-actions"><button class="ghost" id="kbCancel">取消</button><button class="primary" id="kbSave">保存</button></div>`, (close) => {
+    $('#kbCancel').onclick = close;
+    $('#kbSave').onclick = () => {
+      const picked = [...$('#keyOptions').querySelectorAll('input:checked')].map((x) => Number(x.value));
+      if (!picked.length) return toast('至少保留一个按键', 'err');
+      state.settings.keybarKeys = picked;
+      persist();
+      renderKeybar();
+      close();
+      renderSettingsPage();
+      toast('快捷键栏已更新', 'ok');
+    };
+  });
+}
+
 /* ------------------------------ 主机编辑弹窗 ------------------------------ */
 function hostModal(host) {
   const isNew = !host;
@@ -889,7 +1042,7 @@ function updateMobileChrome() {
   const page = mobilePage;
   document.querySelectorAll('#mobileNav [data-mobile]').forEach((b) => {
     const key = b.dataset.mobile;
-    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page));
+    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page)) || (key === 'me' && page === 'settings');
     b.classList.toggle('active', active);
   });
   if (isMobile()) {
@@ -900,6 +1053,7 @@ function updateMobileChrome() {
     $('#mobileControl').hidden = page !== 'control';
     $('#connectPage').hidden = page !== 'connect';
     $('#mePage').hidden = page !== 'me';
+    $('#settingsPage').hidden = page !== 'settings';
     $('#mobileHostCount').textContent = String(state.hosts.length);
     $('#mobilePackCount').textContent = String((state.snippets || []).length);
     $('#mobileKeyCount').textContent = String((state.keys || []).length);
@@ -918,6 +1072,8 @@ function showMobilePage(page) {
     renderSide();
   } else if (page === 'connect') {
     renderMobileConnect();
+  } else if (page === 'settings') {
+    renderSettingsPage();
   } else if (page === 'terminal') {
     const t = activeTab();
     if (t) { setTimeout(() => { try { t.fit.fit(); native.resize(t.sid, t.term.cols, t.term.rows); t.term.focus(); } catch {} }, 30); }
@@ -1001,7 +1157,7 @@ async function connectHost(host) {
   const term = new Terminal({
     fontSize: state.settings.fontSize, fontFamily: 'JetBrains Mono, Cascadia Mono, Consolas, monospace',
     cursorBlink: true, scrollback: 8000, convertEol: false, allowProposedApi: true,
-    theme: { background: '#05080b', foreground: '#d7e2ea', cursor: '#3ddc97', selectionBackground: '#1f3a2e' }
+    theme: termTheme(), cursorStyle: state.settings.cursorStyle || 'block', scrollback: Number(state.settings.scrollback || 1000)
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -1114,7 +1270,7 @@ async function connectLocal() {
   const term = new Terminal({
     fontSize: state.settings.fontSize, fontFamily: 'JetBrains Mono, Cascadia Mono, Consolas, monospace',
     cursorBlink: true, scrollback: 8000, convertEol: false, allowProposedApi: true,
-    theme: { background: '#05080b', foreground: '#d7e2ea', cursor: '#3ddc97', selectionBackground: '#1f3a2e' }
+    theme: termTheme(), cursorStyle: state.settings.cursorStyle || 'block', scrollback: Number(state.settings.scrollback || 1000)
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit); term.open(wrap); try { fit.fit(); } catch {}
@@ -1632,9 +1788,46 @@ $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
 /* ------------------------------ 移动端三页交互 ------------------------------ */
 $('#mobileVault').onclick = openAccountPanel;
 $('#meAccount').onclick = openAccountPanel;
-$('#meSettings').onclick = () => settingsModal();
+$('#meSettings').onclick = () => { if (isMobile()) showMobilePage('settings'); else settingsModal(); };
 $('#meFeedback').onclick = () => toast('反馈入口还在接入中');
 $('#meAbout').onclick = () => toast('云枢 SSH v' + (native.appVersion || '1.1.0'));
+$('#btnSettingsBack').onclick = () => showMobilePage('me');
+$('#settingsBody').addEventListener('click', (e) => {
+  const fs = e.target.closest('[data-fs]');
+  if (fs) { state.settings.fontSize = Number(fs.dataset.fs); persist(); applyTermSettings(); renderSettingsPage(); return; }
+  const theme = e.target.closest('[data-theme]');
+  if (theme) { state.settings.theme = theme.dataset.theme; persist(); applyTermSettings(); renderSettingsPage(); return; }
+  const row = e.target.closest('[data-set]');
+  if (!row) return;
+  const act = row.dataset.set;
+  if (act === 'language') return toast('目前仅支持简体中文');
+  if (act === 'font') return toast('当前内置 JetBrains Mono');
+  if (act === 'emulation') return toast('当前仿真类型：xterm-256color');
+  if (act === 'cursor') {
+    const idx = CURSOR_STYLES.findIndex(([k]) => k === (state.settings.cursorStyle || 'block'));
+    state.settings.cursorStyle = CURSOR_STYLES[(idx + 1) % CURSOR_STYLES.length][0];
+    persist(); applyTermSettings(); renderSettingsPage(); return;
+  }
+  if (act === 'scrollback') {
+    const idx = SCROLLBACKS.indexOf(Number(state.settings.scrollback || 1000));
+    state.settings.scrollback = SCROLLBACKS[(idx + 1) % SCROLLBACKS.length];
+    persist(); applyTermSettings(); renderSettingsPage(); return;
+  }
+  if (act === 'heartbeat') {
+    const idx = HEARTBEATS.indexOf(Number(state.settings.heartbeat || 30));
+    state.settings.heartbeat = HEARTBEATS[(idx + 1) % HEARTBEATS.length];
+    persist(); renderSettingsPage(); return;
+  }
+  if (act === 'customKeyboard') return toast('自定义键盘后续版本接入');
+  if (act === 'keybar') return keybarConfigModal();
+  if (act === 'background') {
+    state.settings.backgroundRefresh = state.settings.backgroundRefresh === false;
+    persist(); renderSettingsPage();
+    toast(state.settings.backgroundRefresh ? '后台刷新已开启' : '后台刷新已关闭', 'ok');
+    return;
+  }
+  if (act === 'storage') return openStorageManager();
+});
 $('#btnMobileBack').onclick = () => showMobilePage('control');
 document.querySelectorAll('[data-mobile-side]').forEach((b) => {
   b.onclick = () => showMobilePage(b.dataset.mobileSide);
@@ -1669,7 +1862,11 @@ const KEYS = [
   ['←', '\x1b[D'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['→', '\x1b[C'],
   ['/', '/'], ['|', '|'], ['~', '~'], ['-', '-']
 ];
-$('#keybar').innerHTML = KEYS.map(([k], i) => `<button data-k="${i}">${esc(k)}</button>`).join('');
+function renderKeybar() {
+  const keys = currentKeybarKeys();
+  $('#keybar').innerHTML = keys.map((i) => `<button data-k="${i}">${esc(KEYS[i][0])}</button>`).join('');
+}
+renderKeybar();
 $('#keybar').onclick = (e) => {
   const b = e.target.closest('[data-k]'); if (!b) return;
   const t = activeTab(); if (!t) return;
