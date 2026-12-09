@@ -232,6 +232,46 @@ function enhancePasswordFields(root) {
   });
 }
 
+let termActionClose = null;
+function closeTermActionMenu() {
+  if (termActionClose) { const fn = termActionClose; termActionClose = null; fn(); }
+}
+function showTermActionMenu(x, y, actions) {
+  closeTermActionMenu();
+  const layer = document.createElement('div');
+  layer.className = 'term-action-layer';
+  const mask = document.createElement('div');
+  mask.className = 'term-action-mask';
+  const menu = document.createElement('div');
+  menu.className = 'term-action-menu';
+  menu.innerHTML = '<div class="tam-title">终端操作</div>' + actions.map((a, i) =>
+    `<button type="button" data-term-action="${i}">${a.icon || ''}<span>${esc(a.label)}</span></button>`
+  ).join('');
+  layer.append(mask, menu);
+  document.body.appendChild(layer);
+  const close = () => { layer.remove(); if (termActionClose === close) termActionClose = null; };
+  termActionClose = close;
+  mask.addEventListener('pointerdown', close);
+  menu.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-term-action]');
+    if (!btn) return;
+    const act = actions[Number(btn.dataset.termAction)];
+    close();
+    if (act && act.run) act.run();
+  });
+ requestAnimationFrame(() => {
+    const pad = 8;
+    const w = menu.offsetWidth;
+    const h = menu.offsetHeight;
+    let left = Math.min(Math.max(pad, x - 20), window.innerWidth - w - pad);
+    let top = y + 10;
+    if (top + h > window.innerHeight - pad) top = y - h - 10;
+    top = Math.max(pad, Math.min(top, window.innerHeight - h - pad));
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+  });
+}
+
 function openModal(html, onMount) {
   $('#modalBox').innerHTML = html;
   enhancePasswordFields($('#modalBox'));
@@ -593,7 +633,7 @@ function renderAboutPage() {
   const rel = RELEASE_COMMIT || 'dev';
   body.innerHTML = `
     <div class="about-brand">
-      <span class="about-logo">云</span>
+      <img class="about-logo" src="logo.png" alt="云枢" />
       <span class="about-brand-text"><b>云枢</b><span>${esc(rel)}</span></span>
     </div>
     <section class="settings-section">
@@ -1998,6 +2038,61 @@ async function connectHost(host, opts) {
   const pasteIntoTerm = () => {
     native.clipboardRead().then((t) => { if (t) term.paste(String(t)); });
   };
+  const copySelectionWithToast = () => {
+    const sel = term.getSelection();
+    if (!sel) return toast('没有选中内容，可点「全部复制」', 'err');
+    native.clipboardWrite(sel);
+    toast('已复制', 'ok');
+  };
+  const copyAllTerm = () => {
+    term.selectAll();
+    const all = term.getSelection();
+    term.clearSelection();
+    if (!all) return toast('终端没有可复制的内容', 'err');
+    native.clipboardWrite(all);
+    toast('已复制全部', 'ok');
+  };
+  const openTermMenu = (x, y) => {
+    showTermActionMenu(x, y, [
+      { label: '粘贴', run: () => { pasteIntoTerm(); term.focus(); } },
+      { label: '复制', run: copySelectionWithToast },
+      { label: '全部复制', run: copyAllTerm }
+    ]);
+  };
+
+  if (native.platform !== 'desktop') {
+    let lpTimer = 0, lpX = 0, lpY = 0, lpFired = false;
+    const clearLp = () => { if (lpTimer) clearTimeout(lpTimer); lpTimer = 0; };
+    const fireLp = (x, y) => {
+      lpFired = true;
+      try { navigator.vibrate && navigator.vibrate(12); } catch {}
+      openTermMenu(x, y);
+    };
+    wrap.addEventListener('touchstart', (e) => {
+      clearLp();
+      lpFired = false;
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      lpX = t.clientX; lpY = t.clientY;
+      lpTimer = setTimeout(() => fireLp(lpX, lpY), 480);
+    }, { capture: true, passive: true });
+    wrap.addEventListener('touchmove', (e) => {
+      if (!lpTimer || e.touches.length !== 1) return clearLp();
+      const t = e.touches[0];
+      if (Math.hypot(t.clientX - lpX, t.clientY - lpY) > 10) clearLp();
+    }, { capture: true, passive: true });
+    wrap.addEventListener('touchend', clearLp, { capture: true, passive: true });
+    wrap.addEventListener('touchcancel', clearLp, { capture: true, passive: true });
+    wrap.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearLp();
+      if (lpFired) return;
+      const x = e.clientX || lpX || window.innerWidth / 2;
+      const y = e.clientY || lpY || window.innerHeight / 2;
+      openTermMenu(x, y);
+    }, true);
+  }
 
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
@@ -2101,6 +2196,7 @@ $('#btnLocalTerminal').hidden = native.platform !== 'desktop';
 $('#btnLocalTerminal').onclick = () => connectLocal();
 
 function activateTab(sid) {
+  closeTermActionMenu();
   const tab = tabs.get(sid); if (!tab) return;
   activeSid = sid;
   if (desktopShell) {
@@ -2131,6 +2227,7 @@ function activateTab(sid) {
 }
 
 function closeTab(sid, keepPage) {
+  closeTermActionMenu();
   const tab = tabs.get(sid); if (!tab) return;
   if (tab.local) native.localClose(sid); else native.close(sid);
   try { tab.term.dispose(); } catch {}

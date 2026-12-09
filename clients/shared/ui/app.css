@@ -1172,9 +1172,8 @@ body.desktop-nav #mobileControl .desktop-page-title { display: block; margin-bot
 .update-pct { margin-top: 7px; color: #3ddc97; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
 .about-brand { display: flex; align-items: center; gap: 13px; padding: 16px 0 10px; }
 .about-logo {
-  width: 48px; height: 48px; flex: 0 0 48px; border-radius: 12px; display: grid; place-items: center;
-  background: linear-gradient(145deg, #184b3b, #0e3a2c); color: #7df0bd; font-size: 22px; font-weight: 700;
-  border: 1px solid rgba(61,220,151,.25);
+  width: 48px; height: 48px; flex: 0 0 48px; border-radius: 12px; display: block;
+  object-fit: contain; background: transparent;
 }
 .about-brand-text { display: flex; flex-direction: column; gap: 3px; }
 .about-brand-text b { color: #f1f6fa; font-size: 16px; }
@@ -1757,3 +1756,20 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
 }
 .hostkey-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
 .hostkey-warn { border-color: rgba(255,107,107,.45); background: rgba(120,24,30,.18); color: #ffd7d5; }
+
+/* ---------------- 移动端终端长按菜单 ---------------- */
+.term-action-layer { position: fixed; inset: 0; z-index: 80; }
+.term-action-mask { position: absolute; inset: 0; background: rgba(0,0,0,.16); }
+.term-action-menu {
+  position: fixed; min-width: 158px; padding: 6px; border: 1px solid #26352f;
+  border-radius: 12px; background: #101a16; box-shadow: 0 16px 42px rgba(0,0,0,.5);
+  backdrop-filter: blur(14px); animation: termMenuIn .14s ease;
+}
+@keyframes termMenuIn { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+.term-action-menu .tam-title { padding: 7px 10px 5px; color: #71827a; font-size: 11px; letter-spacing: .06em; }
+.term-action-menu button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 0 11px;
+  border: 0; border-radius: 8px; background: transparent; color: #e6f4ec; font-size: 14px; text-align: left;
+}
+.term-action-menu button:active { background: #1c2b25; }
+.term-action-menu button svg { width: 17px; height: 17px; fill: none; stroke: #7df0bd; stroke-width: 1.7; }
