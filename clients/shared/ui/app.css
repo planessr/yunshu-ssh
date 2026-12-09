@@ -1173,7 +1173,8 @@ body.desktop-nav #mobileControl .desktop-page-title { display: block; margin-bot
 .about-brand { display: flex; align-items: center; gap: 13px; padding: 16px 0 10px; }
 .about-logo {
   width: 48px; height: 48px; flex: 0 0 48px; border-radius: 12px; display: block;
-  object-fit: contain; background: transparent;
+  object-fit: cover; background: transparent; overflow: hidden;
+  box-shadow: 0 8px 26px rgba(61,220,151,.22);
 }
 .about-brand-text { display: flex; flex-direction: column; gap: 3px; }
 .about-brand-text b { color: #f1f6fa; font-size: 16px; }
