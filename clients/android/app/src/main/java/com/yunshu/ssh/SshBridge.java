@@ -734,7 +734,8 @@ public class SshBridge {
             out.put("data", JSONObject.NULL);
         } else {
             try {
-                out.put("data", new JSONObject(text));
+                String trimmed = text.trim();
+                out.put("data", trimmed.startsWith("[") ? new JSONArray(trimmed) : new JSONObject(trimmed));
             } catch (Exception e) {
                 out.put("data", text);
             }

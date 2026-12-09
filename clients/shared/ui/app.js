@@ -209,8 +209,29 @@ function toast(msg, kind) {
 }
 
 let modalCloser = null;
+function enhancePasswordFields(root) {
+  if (!root) return;
+  root.querySelectorAll('input[type="password"]').forEach((input) => {
+    if (input.dataset.pwReady || !input.id) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'pw-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pw-eye';
+    btn.dataset.pwEye = input.id;
+    btn.title = '显示密码';
+    btn.setAttribute('aria-label', '显示密码');
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="eye-open" d="M2.6 12s3.4-6 9.4-6 9.4 6 9.4 6-3.4 6-9.4 6S2.6 12 2.6 12Z"/><circle class="eye-pupil" cx="12" cy="12" r="2.7"/><path class="eye-closed" d="M3 12.6c2.9 2.9 6 4.3 9 4.3s6.1-1.4 9-4.3"/></svg>';
+    wrap.appendChild(btn);
+    input.dataset.pwReady = '1';
+  });
+}
+
 function openModal(html, onMount) {
   $('#modalBox').innerHTML = html;
+  enhancePasswordFields($('#modalBox'));
   $('#modalRoot').hidden = false;
   const close = () => { $('#modalRoot').hidden = true; $('#modalBox').innerHTML = ''; modalCloser = null; };
   modalCloser = close;
@@ -221,6 +242,26 @@ function openModal(html, onMount) {
   return close;
 }
 function closeModal() { if (modalCloser) modalCloser(); }
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.pw-eye');
+  if (!btn) return;
+  e.preventDefault();
+  const input = document.getElementById(btn.dataset.pwEye || '');
+  if (!input) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.classList.toggle('on', show);
+  btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+  const label = show ? '隐藏密码' : '显示密码';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.classList.remove('blink');
+  void btn.offsetWidth;
+  btn.classList.add('blink');
+  setTimeout(() => btn.classList.remove('blink'), 280);
+  try { input.focus({ preventScroll: true }); } catch {}
+});
 
 function confirmBox(title, text, okText) {
   return new Promise((resolve) => {
@@ -255,6 +296,12 @@ const syncApi = {
   usable() { return !!(this.baseUrl() && this.cfg.token); },
   async request(path, method, body) {
     const res = await syncNativeRequest({ url: this.baseUrl(), method, path, token: this.cfg.token, body });
+    if (res && typeof res.data === 'string') {
+      try {
+        const parsed = JSON.parse(res.data);
+        if (parsed && typeof parsed === 'object') res.data = parsed;
+      } catch {}
+    }
     if (res.status === 401) {
       this.cfg.token = ''; persist(true); this.badge();
       throw new Error('同步登录已失效，请在设置里重新登录');
@@ -733,6 +780,11 @@ function mergeList(a, b, cap) {
 
 /* ------------------------------ 主机 ------------------------------ */
 let activeFilter = '';
+function clearFilter() {
+  activeFilter = '';
+  const input = $('#search');
+  if (input) input.value = '';
+}
 
 function setSideView(view) {
   state.sideView = (view === 'packs' || view === 'keys') ? view : 'hosts';
@@ -946,6 +998,7 @@ async function addPack() {
   const p = { id: 'p_' + Date.now().toString(36), name, commands: [], createdAt: nowIso(), updatedAt: nowIso() };
   state.snippets.unshift(p);
   state.sideView = 'packs';
+  clearFilter();
   persist(); setSideView('packs'); renderSide(); syncApi.schedule();
   toast('已创建，点「添加指令」往里加命令', 'ok');
 }
@@ -958,6 +1011,8 @@ async function addCommand(packId) {
 
 function commandModal(pack, cmd) {
   const isEdit = !!cmd;
+  const packId = pack && pack.id;
+  const cmdId = cmd && cmd.id;
   openModal(`<h2>${isEdit ? '编辑指令' : '添加指令'}</h2>
     <div class="sub">昵称会显示在快捷指令列表里；命令可直接执行，也可先粘贴到终端输入行再修改。</div>
     <div class="field"><label>昵称（可留空）</label><input id="cmdName" value="${esc(cmd && cmd.name ? cmd.name : '')}" placeholder="例如：重启 Docker" /></div>
@@ -967,17 +1022,23 @@ function commandModal(pack, cmd) {
       const name = $('#cmdName').value.trim();
       const text = $('#cmdText').value.trim();
       if (!text) return toast('请填写要执行的命令', 'err');
-      pack.commands = pack.commands || [];
+      const livePack = state.snippets.find((p) => p.id === packId);
+      if (!livePack) return toast('这个指令包已不存在，请刷新后重试', 'err');
+      livePack.commands = livePack.commands || [];
       if (isEdit) {
-        cmd.name = name;
-        cmd.text = text;
+        const liveCmd = livePack.commands.find((c) => c.id === cmdId);
+        if (!liveCmd) return toast('这条指令已不存在，请刷新后重试', 'err');
+        liveCmd.name = name;
+        liveCmd.text = text;
       } else {
-        pack.commands.push({ id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), text, ...(name ? { name } : {}) });
+        livePack.commands.push({ id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), text, ...(name ? { name } : {}) });
       }
-      pack.updatedAt = nowIso();
+      livePack.updatedAt = nowIso();
+      packCollapsed.delete(livePack.id);
+      clearFilter();
       persist(); renderPacks(); renderSnippets(); syncApi.schedule();
       close();
-      toast(isEdit ? '指令已更新' : '指令已添加', 'ok');
+      toast(isEdit ? '指令已更新' : '指令已添加，已清空搜索条件', 'ok');
     };
     $('#cmdCancel').onclick = close;
     $('#cmdSave').onclick = save;

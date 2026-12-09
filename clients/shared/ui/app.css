@@ -186,6 +186,25 @@ button { cursor: pointer; }
 }
 .field textarea { height: 132px; padding: 8px 10px; font-family: var(--mono); font-size: 12px; resize: vertical; line-height: 1.6; }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: rgba(61, 220, 151, .45); }
+.pw-wrap { position: relative; }
+.pw-wrap input { padding-right: 42px; }
+.pw-eye {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  width: 32px; height: 30px; padding: 0; display: grid; place-items: center;
+  border: 0; background: transparent; color: #8293a3; cursor: pointer; border-radius: 6px;
+  transition: color .18s, background .18s;
+}
+.pw-eye:hover { color: #c8d6e2; background: rgba(255, 255, 255, .04); }
+.pw-eye.on { color: #6fe7b3; }
+.pw-eye svg { width: 21px; height: 21px; display: block; overflow: visible; }
+.pw-eye .eye-open, .pw-eye .eye-closed { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.pw-eye .eye-pupil { fill: currentColor; stroke: none; }
+.pw-eye .eye-open, .pw-eye .eye-pupil { opacity: 0; transform: scaleY(.35); transform-box: fill-box; transform-origin: center; transition: opacity .18s ease, transform .22s ease; }
+.pw-eye .eye-closed { opacity: 1; transition: opacity .18s ease, transform .22s ease; transform-box: fill-box; transform-origin: center; }
+.pw-eye.on .eye-open, .pw-eye.on .eye-pupil { opacity: 1; transform: scaleY(1); }
+.pw-eye.on .eye-closed { opacity: 0; transform: scaleY(.5); }
+.pw-eye.blink svg { animation: pw-blink .26s ease; }
+@keyframes pw-blink { 0%, 100% { transform: scaleY(1); } 45% { transform: scaleY(.08); } }
 .row2 { display: flex; gap: 10px; }
 .row2 > * { flex: 1; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
