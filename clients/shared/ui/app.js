@@ -316,7 +316,7 @@ function renderAccountPopover() {
   plan.className = 'acp-plan ' + (logged ? (a.isPro ? 'pro' : 'free') : 'local');
   if (logout) logout.hidden = !logged;
   const acp = $('#acpAccount');
-  if (acp) acp.title = logged ? '我的账户' : '登录同步账号';
+  if (acp) acp.title = logged ? '我的账户' : '登录云枢';
 }
 
 document.addEventListener('click', (e) => {
@@ -1693,7 +1693,7 @@ function hostModal(host) {
     .map((k) => `<option value="${k}" ${(h.os || 'auto') === k ? 'selected' : ''}>${k === 'auto' ? '自动识别（连接后按系统显示）' : (OS_ICONS[k] ? OS_ICONS[k].label : k)}</option>`).join('');
   openModal(`
     <h2>${isNew ? '新建主机' : '编辑主机'}</h2>
-    <div class="sub">凭据只保存在本机；登录同步账号并开启自动同步后，主机会同步到你的其他设备。</div>
+    <div class="sub">凭据只保存在本机；登录云枢并开启自动同步后，主机会同步到你的其他设备。</div>
     <div class="row2">
       <div class="field"><label>名称</label><input id="fName" value="${esc(h.name)}" placeholder="开发机" /></div>
       <div class="field"><label>分组</label><input id="fGroup" value="${esc(h.group)}" placeholder="默认" /></div>
@@ -2668,7 +2668,7 @@ function openHistoryCommandActions(command) {
 }
 
 function openCommandHistory() {
-  openModal(`<h2>命令历史</h2><div class="sub">只记录回车执行的命令，最多 500 条；快捷指令和这里点选的命令也会记录，登录同步账号后跨设备共享。</div>
+  openModal(`<h2>命令历史</h2><div class="sub">只记录回车执行的命令，最多 500 条；快捷指令和这里点选的命令也会记录，登录云枢后跨设备共享。</div>
     <div class="file-list" style="max-height:56vh">${state.history.length ? state.history.slice(0, 200).map((h) => `
       <div class="file-row" data-cmd="${esc(h.command)}"><span class="fi">›</span>
         <span class="fname">${esc(h.command)}</span>
@@ -2695,7 +2695,7 @@ const historyBtn = $('#btnHistory');
 if (historyBtn) historyBtn.onclick = openCommandHistory;
 const transfersBtn = $('#btnTransfers');
 if (transfersBtn) transfersBtn.onclick = () => {
-  openModal(`<h2>传输记录</h2><div class="sub">最近 200 条上传/下载记录，登录同步账号后跨设备共享。</div>
+  openModal(`<h2>传输记录</h2><div class="sub">最近 200 条上传/下载记录，登录云枢后跨设备共享。</div>
     <div class="file-list" style="max-height:56vh">${state.transfers.length ? state.transfers.map((t) => `
       <div class="file-row"><span class="fi">${t.direction === 'up' ? '↑' : '↓'}</span>
         <span class="fname">${esc(t.name)}</span>
@@ -2752,7 +2752,7 @@ function settingsModal() {
     </div>
     <div class="field"><label>同步服务器</label>
       <div class="info-row" style="border:0;padding:0 0 4px"><span>${esc(serverLabel(cfg.url))}</span><span>${cfg.token ? esc(cfg.username || '已登录') : '未登录'}</span></div>
-      <div class="seg"><button id="btnSyncLogin" class="active">${cfg.token ? '更换账号' : '登录同步账号'}</button><button id="btnSyncNow">立即同步</button><button id="btnSyncOut">退出</button></div>
+      <div class="seg"><button id="btnSyncLogin" class="active">${cfg.token ? '更换账号' : '登录云枢'}</button><button id="btnSyncNow">立即同步</button><button id="btnSyncOut">退出</button></div>
       <div class="sub" style="margin:8px 0 0">${cfg.token ? (cfg.auto === false ? '自动同步已关闭：不会自动上传或拉取，可点下方「立即同步」手动完成一次。' : '自动同步已开启：改动后自动上传，每 15 秒自动拉取一次；也可以手动点「立即同步」。') : '登录后可开启自动同步，也可以随时手动同步。'}</div>
     </div>
     <div class="field"><label>数据</label>
@@ -2793,7 +2793,7 @@ function openSyncModal(mode = 'login', preset = {}) {
   const reg = mode === 'register';
   const url = preset.url != null ? preset.url : (state.settings.sync.url || BUILTIN_SYNC_URL);
   const user = preset.user != null ? preset.user : state.settings.sync.username;
-  openModal(`<h2>${reg ? '注册同步账号' : '登录同步账号'}</h2>
+  openModal(`<h2>${reg ? '注册云枢' : '登录云枢'}</h2>
     <div class="sub">${reg
       ? '用管理员发的邀请码注册，免费版含 5 台主机、2 台设备。'
       : '登录并开通订阅后，主机、私钥、命令历史、传输记录会在 Windows、macOS 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
@@ -2947,7 +2947,7 @@ async function refreshAccountPage() {
     cfg.accountFetchedAt = nowIso();
     persist(true);
   } catch (e) {
-    cfg.accountError = e.status === 401 ? '登录已失效，请重新登录同步账号' : ('账户资料读取失败：' + e.message);
+    cfg.accountError = e.status === 401 ? '登录已失效，请重新登录云枢' : ('账户资料读取失败：' + e.message);
     persist(true);
   }
   cfg.accountLoading = false;
