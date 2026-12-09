@@ -2799,7 +2799,7 @@ function openSyncModal(mode = 'login', preset = {}) {
       : '登录并开通订阅后，主机、私钥、命令历史、传输记录会在 Windows、macOS 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
     ${SHOW_SERVER_FIELD
       ? `<div class="field"><label>服务地址</label><input id="sUrl" placeholder="https://ssh.example.com" value="${esc(url)}" /></div>`
-      : '<div class="sync-official">已连接官方同步服务，无需填写地址</div>'}
+      : ''}
     <div class="field"><label>用户名</label><input id="sUser" value="${esc(user)}" /></div>
     <div class="field"><label>密码</label><input id="sPwd" type="password" placeholder="${reg ? '至少 8 位' : '不会保存在设备上'}" /></div>
     ${reg ? '<div class="field"><label>邀请码</label><input id="sCode" placeholder="8 位邀请码" maxlength="8" autocomplete="off" /></div>' : ''}
