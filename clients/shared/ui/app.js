@@ -1528,6 +1528,51 @@ function keybarConfigModal() {
   });
 }
 
+/* ------------------------------ 新建连接：选择已保存主机 ------------------------------ */
+function newConnectionModal() {
+  if (!state.hosts.length) {
+    toast('还没有主机，先添加一台', 'ok');
+    return hostModal(null);
+  }
+  const row = (h) => {
+    const connected = connectedHostIds().has(h.id);
+    return `<button type="button" class="quick-host-row" data-quick-host="${esc(h.id)}">
+      <span class="quick-host-ico">${osIcon(hostOsKey(h))}</span>
+      <span class="quick-host-main"><b>${esc(h.name || h.host)}</b><em>${esc(h.username || 'root')}@${esc(h.host)}:${esc(h.port || 22)}</em></span>
+      <span class="quick-host-meta">${connected ? '<i class="quick-host-dot"></i>已连接' : esc(h.group || '默认')}</span>
+    </button>`;
+  };
+  openModal(`<h2>新建连接</h2>
+    <div class="sub">选择一台已保存的主机，直接打开终端；需要新机器就点下面的「新建主机」。</div>
+    <div class="quick-host-search"><input id="quickHostSearch" placeholder="搜索主机名称、地址或分组" autocomplete="off"></div>
+    <div id="quickHostList" class="quick-host-list"></div>
+    <div class="modal-actions">
+      <button class="ghost" id="quickCancel">取消</button>
+      <button class="primary" id="quickAddHost">＋ 新建主机</button>
+    </div>`, (close) => {
+    const input = $('#quickHostSearch');
+    const list = $('#quickHostList');
+    const draw = () => {
+      const q = (input.value || '').trim().toLowerCase();
+      const items = state.hosts.filter((h) => !q || [h.name, h.host, h.username, h.group].some((v) => String(v || '').toLowerCase().includes(q)));
+      list.innerHTML = items.length ? items.map(row).join('') : '<div class="quick-host-empty">没有匹配的主机</div>';
+    };
+    input.addEventListener('input', draw);
+    draw();
+    setTimeout(() => input.focus(), 30);
+    list.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-quick-host]');
+      if (!b) return;
+      const host = state.hosts.find((h) => h.id === b.dataset.quickHost);
+      if (!host) return;
+      close();
+      openHostById(host.id);
+    });
+    $('#quickCancel').onclick = close;
+    $('#quickAddHost').onclick = () => { close(); hostModal(null); };
+  });
+}
+
 /* ------------------------------ 主机编辑弹窗 ------------------------------ */
 function hostModal(host) {
   const isNew = !host;
@@ -2019,7 +2064,7 @@ function renderTabs() {
   const acc = $('#termAccount');
   if (acc) acc.onclick = (e) => { e.stopPropagation(); toggleAccountPopover(); };
   const add = $('#termNew');
-  if (add) add.onclick = () => hostModal(null);
+  if (add) add.onclick = () => newConnectionModal();
   const panel = $('#termPanelToggle');
   if (panel) panel.onclick = () => {
     if (sftp.open) { sftp.open = false; $('#sidePanel').classList.remove('open'); }
@@ -2181,7 +2226,11 @@ async function loadDir(path) {
       </div>`).join('');
     $('#fileList').innerHTML = rows || '<div class="empty-hosts">空目录</div>';
   } catch (e) {
-    $('#fileList').innerHTML = `<div class="empty-hosts">读取失败：${esc(e.message)}</div>`;
+    const raw = String(e && e.message || e);
+    const msg = /exit code 127|establishing SFTP/i.test(raw)
+      ? '服务器没有开启 SFTP 文件服务。请在服务器执行：sudo apt install openssh-sftp-server，然后重新连接。'
+      : raw;
+    $('#fileList').innerHTML = `<div class="empty-hosts">文件读取失败：${esc(msg)}</div>`;
   } finally { sftp.loading = false; }
 }
 

@@ -1642,3 +1642,34 @@ body.desktop-shell .dev-del {
 }
 body.desktop-shell .dev-del:hover { background: #221317; border-color: #63323a; color: #ffb0b0; }
 body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: #ff8a8a; }
+
+/* 新建连接：从已保存主机里选一台 */
+.quick-host-search { margin: 14px 0 10px; }
+.quick-host-search input {
+  width: 100%; height: 42px; padding: 0 13px; border-radius: 9px;
+  border: 1px solid #26313b; background: #0b1116; color: #e7eef4; font-size: 13px;
+}
+.quick-host-search input:focus { border-color: #35d99a; outline: none; }
+.quick-host-list { display: flex; flex-direction: column; gap: 7px; max-height: 46vh; overflow-y: auto; padding-right: 2px; }
+.quick-host-row {
+  width: 100%; display: flex; align-items: center; gap: 11px; padding: 10px 11px;
+  border: 1px solid #1d262e; border-radius: 10px; background: #0b1116;
+  color: #dfe8ef; text-align: left;
+}
+.quick-host-row:hover { border-color: #2d3c48; background: #111921; }
+.quick-host-ico {
+  width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center;
+  border-radius: 8px; background: #19222a; font-size: 17px;
+}
+.quick-host-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.quick-host-main b { font-size: 13px; color: #f0f5f8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quick-host-main em { font-style: normal; font-size: 10.5px; color: #7f8d99; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quick-host-meta {
+  flex: 0 0 auto; max-width: 110px; font-size: 10px; color: #798895;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.quick-host-meta .quick-host-dot {
+  display: inline-block; width: 6px; height: 6px; margin-right: 4px;
+  border-radius: 50%; background: #10b981; vertical-align: 1px;
+}
+.quick-host-empty { padding: 26px 0; text-align: center; color: #75838f; font-size: 12px; }
