@@ -176,10 +176,12 @@ do_update() {
   local src
   src="$(resolve_source)"
   msg "更新源：$src"
+  msg "停止服务，避免备份时数据库仍在写入"
+  systemctl stop "$SERVICE" 2>/dev/null || true
   msg "备份数据库"
   mkdir -p /var/backups
   if [[ -f "$APP_DIR/data/webssh.db" ]]; then
-    tar -czf "/var/backups/yunshu-ssh-data-$(date +%F-%H%M%S).tar.gz" -C "$APP_DIR" data
+    tar --warning=no-file-changed -czf "/var/backups/yunshu-ssh-data-$(date +%F-%H%M%S).tar.gz" -C "$APP_DIR" data
     msg "已备份到 /var/backups/"
   fi
   msg "更新文件（保留 data）"
