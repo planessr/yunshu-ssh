@@ -64,6 +64,8 @@ async function check() {
     currentBuild: Number(current.build || 0),
     build: remoteBuild,
     version: manifest.version || '',
+    commit: manifest.commit || '',
+    commitMessage: manifest.commitMessage || '',
     notes: manifest.notes || '',
     size: manifest.windows && manifest.windows.size || 0,
     publishedAt: manifest.publishedAt || '',

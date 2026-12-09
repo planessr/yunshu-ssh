@@ -17,7 +17,18 @@ function info(name) {
 }
 
 const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-const notes = (process.env.NOTES || '').trim();
+let commit = String(process.env.COMMIT || '').trim();
+let commitMessage = String(process.env.COMMIT_MSG || '').trim();
+if (!commit || !commitMessage) {
+  try {
+    const git = require('child_process').execSync;
+    if (!commit) commit = String(git('git rev-parse --short=7 HEAD', { encoding: 'utf8' })).trim();
+    if (!commitMessage) commitMessage = String(git('git log -1 --pretty=%s', { encoding: 'utf8' })).trim();
+  } catch (e) {
+    console.warn('读取当前提交信息失败：', e.message);
+  }
+}
+const notes = commitMessage || (process.env.NOTES || '').trim();
 let history = [];
 try {
   const oldPath = process.env.OLD_MANIFEST || '';
@@ -31,15 +42,29 @@ try {
 } catch (e) {
   console.warn('读取旧更新清单失败，历史更新从本次开始记录：', e.message);
 }
+try {
+  const seedPath = require('path').join(__dirname, 'update-history-seed.json');
+  if (fs.existsSync(seedPath)) {
+    const seed = JSON.parse(fs.readFileSync(seedPath, 'utf8'));
+    if (Array.isArray(seed)) history = history.concat(seed);
+  }
+} catch (e) {
+  console.warn('读取历史更新种子失败：', e.message);
+}
+
+const seen = new Set();
 history = history
-  .filter((x) => x && Number(x.build) && String(x.notes || '').trim() && Number(x.build) !== run)
+  .filter((x) => x && Number(x.build) && x.commit && String(x.notes || '').trim() && Number(x.build) !== run)
+  .filter((x) => { const b = Number(x.build); if (seen.has(b)) return false; seen.add(b); return true; })
   .slice(0, 5);
-const current = { version, build: run, notes, publishedAt: now };
+const current = { version, build: run, commit, commitMessage, notes, publishedAt: now };
 const fullHistory = [current, ...history].slice(0, 6);
 
 const manifest = {
   version,
   build: run,
+  commit,
+  commitMessage,
   notes,
   history: fullHistory,
   publishedAt: now,

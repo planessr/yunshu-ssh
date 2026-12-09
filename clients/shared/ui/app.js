@@ -409,7 +409,7 @@ function updateSummary() {
   if (st === 'installing') return '安装器已打开，请按系统提示完成安装';
   if (st === 'available') {
     const i = updateState.info || {};
-    return '发现新版本' + (i.version ? ' v' + i.version : '') + (i.build ? ' · 构建 ' + i.build : '') + (i.size ? ' · ' + fmtBytesShort(i.size) : '') + '，点击查看';
+    return '发现新版本' + (i.commit ? ' ' + i.commit : (i.version ? ' v' + i.version : '')) + (i.build ? ' · 构建 ' + i.build : '') + (i.size ? ' · ' + fmtBytesShort(i.size) : '') + '，点击查看';
   }
   if (st === 'latest') return '已是最新版本';
   if (st === 'error') return '检查失败：' + (updateState.error || '请检查网络');
@@ -469,18 +469,20 @@ function formatUpdateNotes(notes) {
 function updateHistoryEntries(info) {
   const raw = Array.isArray(info && info.history) ? info.history : [];
   const entries = raw
-    .filter((x) => x && String(x.notes || '').trim())
+    .filter((x) => x && String(x.notes || x.commitMessage || '').trim())
     .map((x) => ({
       version: String(x.version || info.version || ''),
       build: Number(x.build || 0),
-      notes: String(x.notes || ''),
+      commit: String(x.commit || ''),
+      notes: String(x.notes || x.commitMessage || ''),
       publishedAt: x.publishedAt || ''
     }));
-  if (entries.length) return entries;
-  if (info && String(info.notes || '').trim()) {
-    return [{ version: String(info.version || ''), build: Number(info.build || 0), notes: String(info.notes || ''), publishedAt: info.publishedAt || '' }];
-  }
-  return [];
+  const current = info && String(info.notes || info.commitMessage || '').trim()
+    ? [{ version: String(info.version || ''), build: Number(info.build || 0), commit: String(info.commit || ''), notes: String(info.notes || info.commitMessage || ''), publishedAt: info.publishedAt || '' }]
+    : [];
+  const all = current.concat(entries);
+  const seen = new Set();
+  return all.filter((x) => { const b = x.build; if (!b || seen.has(b)) return false; seen.add(b); return true; });
 }
 
 function updateNoteCard(entry, latest, currentBuild) {
@@ -488,10 +490,11 @@ function updateNoteCard(entry, latest, currentBuild) {
   const tag = latest
     ? '<span class="up-tag latest">最新版本</span>'
     : (current ? '<span class="up-tag history">当前使用</span>' : '<span class="up-tag history">历史版本</span>');
-  const version = entry.version ? `<span class="up-ver">v${esc(entry.version)}</span>` : '';
+  const build = entry.build ? `<span class="up-ver">构建 ${esc(String(entry.build))}</span>` : '';
+  const title = entry.commit ? `<b class="up-commit">${esc(entry.commit)}</b>` : `<b>构建 ${esc(String(entry.build || '—'))}</b>`;
   return `<div class="up-note-card ${latest ? 'latest' : 'history'}">
     <div class="up-note-head">
-      <div class="up-note-title"><b>构建 ${esc(String(entry.build || '—'))}</b>${version}</div>
+      <div class="up-note-title">${title}${build}</div>
       ${tag}
     </div>
     <div class="up-note-body">${formatUpdateNotes(entry.notes).replace(/\n/g, '<br>')}</div>
@@ -503,7 +506,7 @@ function showUpdateModal(info) {
   updateState.modalOpen = true;
   const i = info || updateState.info || {};
   const entries = updateHistoryEntries(i);
-  if (!entries.length) entries.push({ version: i.version || '', build: i.build || 0, notes: '本次更新优化了客户端体验，建议尽快安装。' });
+  if (!entries.length) entries.push({ version: i.version || '', build: i.build || 0, commit: i.commit || '', notes: '本次更新优化了客户端体验，建议尽快安装。' });
   const latest = entries[0];
   const older = entries.slice(1);
   const currentBuild = Number(i.currentVersionCode || i.currentBuild || 0);
@@ -512,7 +515,7 @@ function showUpdateModal(info) {
        <div class="up-history-list">${older.map((entry) => updateNoteCard(entry, false, currentBuild)).join('')}</div>`
     : '';
   openModal(`<div class="up-head-row">
-      <h2>发现新版本${i.version ? ' v' + esc(i.version) : ''}</h2>
+      <h2>发现新版本${i.commit ? ' ' + esc(i.commit) : (i.version ? ' v' + esc(i.version) : '')}</h2>
       <div class="up-legend"><span><i class="up-dot latest"></i>最新版本</span><span><i class="up-dot history"></i>当前 / 历史版本</span></div>
     </div>
     <div class="sub">${i.size ? esc(fmtBytesShort(i.size)) + ' · ' : ''}先下载并校验，再交给系统安装器；覆盖安装会保留现有数据。</div>

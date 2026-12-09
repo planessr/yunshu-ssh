@@ -68,6 +68,8 @@ public class AppUpdater {
         out.put("versionCode", remote);
         out.put("version", manifest.optString("version", ""));
         out.put("build", manifest.optLong("build", 0));
+        out.put("commit", manifest.optString("commit", ""));
+        out.put("commitMessage", manifest.optString("commitMessage", ""));
         out.put("notes", manifest.optString("notes", ""));
         out.put("size", android.optLong("size", 0));
         out.put("publishedAt", manifest.optString("publishedAt", ""));

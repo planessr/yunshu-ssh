@@ -1233,6 +1233,7 @@ body.desktop-nav .theme-swatch {
 .up-note-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
 .up-note-title { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
 .up-note-title b { color: #e8f0f6; font-size: 12px; }
+.up-note-title .up-commit { font-family: 'JetBrains Mono', Consolas, monospace; letter-spacing: 0.2px; }
 .up-note-card.latest .up-note-title b { color: #8df5c5; }
 .up-note-card.history .up-note-title b { color: #f0ce8d; }
 .up-ver { color: #71808e; font-size: 9.5px; }
