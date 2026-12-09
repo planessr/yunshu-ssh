@@ -83,6 +83,11 @@ function middleware(transportKey) {
       const aad = `${req.method} ${req.originalUrl}`;
       const derived = deriveKey(transportKey.privateKey, point, aad);
       const plain = open(derived.key, derived.aad, env);
+      if (env.t) {
+        const authAad = Buffer.from(aad + ' auth', 'utf8');
+        const token = open(derived.key, authAad, env.t).trim();
+        if (token) req.headers.authorization = 'Bearer ' + token;
+      }
       req.body = JSON.parse(plain);
       req._ysCipher = derived;
       const originalJson = res.json.bind(res);

@@ -85,6 +85,17 @@ final class TransportCrypto {
         env.put("n", b64u(nonce));
         env.put("d", b64u(encrypted));
 
+        if (token != null && !token.isEmpty()) {
+            byte[] authNonce = new byte[12];
+            new SecureRandom().nextBytes(authNonce);
+            byte[] authData = aes(true, aesKey, authNonce, aad + " auth", token.getBytes(StandardCharsets.UTF_8));
+            JSONObject authEnv = new JSONObject();
+            authEnv.put("v", 1);
+            authEnv.put("n", b64u(authNonce));
+            authEnv.put("d", b64u(authData));
+            env.put("t", authEnv);
+        }
+
         URL url = new URL(base + path);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod(method == null || method.isEmpty() ? "GET" : method);
@@ -92,7 +103,6 @@ final class TransportCrypto {
         conn.setReadTimeout(20000);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("X-Yunshu-Crypto", "v1");
-        if (token != null && !token.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + token);
         String httpMethod = method == null || method.isEmpty() ? "GET" : method;
         if ("GET".equals(httpMethod) || "HEAD".equals(httpMethod)) {
             conn.setRequestProperty("X-Yunshu-Payload", b64u(env.toString().getBytes(StandardCharsets.UTF_8)));

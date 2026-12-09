@@ -57,10 +57,19 @@ async function requestOnce(base, path, method, body, token) {
   };
 
   const httpMethod = method || 'GET';
+  let authEnvelope = null;
+  if (token) {
+    const authNonce = crypto.randomBytes(12);
+    const authCipher = crypto.createCipheriv('aes-256-gcm', derived.key, authNonce);
+    authCipher.setAAD(Buffer.from(aadText + ' auth', 'utf8'));
+    const authData = Buffer.concat([authCipher.update(Buffer.from(token, 'utf8')), authCipher.final(), authCipher.getAuthTag()]);
+    authEnvelope = { v: 1, n: b64u(authNonce), d: b64u(authData) };
+  }
+  if (authEnvelope) env.t = authEnvelope;
+
   const headers = {
     'Content-Type': 'application/json',
-    'X-Yunshu-Crypto': 'v1',
-    ...(token ? { Authorization: 'Bearer ' + token } : {})
+    'X-Yunshu-Crypto': 'v1'
   };
   if (httpMethod === 'GET' || httpMethod === 'HEAD') {
     headers['X-Yunshu-Payload'] = b64u(Buffer.from(JSON.stringify(env), 'utf8'));
