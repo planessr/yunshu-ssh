@@ -12,7 +12,7 @@
   <div id="accountPopover" class="account-popover" hidden>
     <button class="acp-account" id="acpAccount" type="button" title="我的账户">
       <span class="acp-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg></span>
-      <span class="acp-main"><b id="acpName">未登录</b><span id="acpEmail">登录后同步主机与密钥</span></span>
+      <span class="acp-main"><b id="acpName">未登录</b><span id="acpEmail">登录后同步主机与私钥</span></span>
       <span class="acp-plan local" id="acpPlan">本地模式</span>
     </button>
     <div class="acp-line"></div>
@@ -60,9 +60,9 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-4 5 4 5"/><path d="M16 7l4 5-4 5"/><path d="M13.5 5l-3 14"/></svg>
         <span>快捷指令</span>
       </button>
-      <button data-side="keys" title="密钥管理">
+      <button data-side="keys" title="私钥">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3.2"/><path d="M10.4 10.4L20 20"/><path d="M16.5 16.5l2-2"/><path d="M18.8 18.8l2-2"/></svg>
-        <span>密钥管理</span>
+        <span>私钥</span>
       </button>
     </nav>
 
@@ -98,7 +98,7 @@
           </button>
           <button class="mp-row" data-mobile-side="keys">
             <span class="mp-ico red"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3.2"/><path d="M10.4 10.4L20 20"/><path d="M16.5 16.5l2-2"/><path d="M18.8 18.8l2-2"/></svg></span>
-            <span class="mp-label">密钥管理</span><span class="mp-count" id="mobileKeyCount"></span><span class="mp-chev">›</span>
+            <span class="mp-label">私钥</span><span class="mp-count" id="mobileKeyCount"></span><span class="mp-chev">›</span>
           </button>
         </div>
       </div>
@@ -304,6 +304,11 @@
 <div id="modalRoot" class="modal-root" hidden>
   <div class="modal-mask"></div>
   <div class="modal" id="modalBox"></div>
+</div>
+
+<div id="hostKeyRoot" class="modal-root hostkey-root" hidden>
+  <div class="modal-mask" id="hostKeyMask"></div>
+  <div class="modal" id="hostKeyBox"></div>
 </div>
 
 <div id="toasts" class="toasts"></div>

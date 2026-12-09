@@ -3,6 +3,7 @@ package com.yunshu.ssh;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -15,9 +16,12 @@ import com.jcraft.jsch.Channel;
 import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.ChannelShell;
+import com.jcraft.jsch.HostKey;
+import com.jcraft.jsch.HostKeyRepository;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
 import com.jcraft.jsch.SftpATTRS;
+import com.jcraft.jsch.UserInfo;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -32,14 +36,17 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 原生 SSH/SFTP 能力。JS 侧通过 AndroidSsh.call(action, json) 调用，
@@ -53,6 +60,8 @@ public class SshBridge {
     private final Map<String, Conn> conns = new ConcurrentHashMap<>();
     private final Map<String, SftpConn> sftpPool = new ConcurrentHashMap<>();
     private final Map<String, Boolean> shellOnly = new ConcurrentHashMap<>();
+    private final Map<String, PendingHostKey> pendingHostKeys = new ConcurrentHashMap<>();
+    private static final String KNOWN_HOSTS_PREFS = "yunshu_known_hosts";
 
     private static class Conn {
         String hostId;
@@ -67,6 +76,11 @@ public class SshBridge {
         ChannelSftp sftp;
         long lastUse;
         boolean ownedSession;
+    }
+
+    private static class PendingHostKey {
+        final CountDownLatch latch = new CountDownLatch(1);
+        volatile boolean accepted = false;
     }
 
     private static class ShellResult {
@@ -94,6 +108,7 @@ public class SshBridge {
                     case "resize": doResize(req); break;
                     case "close": doClose(req); break;
                     case "test": doTest(req); break;
+                    case "hostkey.answer": doHostKeyAnswer(req); break;
                     case "sftp.list": doList(req); break;
                     case "sftp.readText": doReadText(req); break;
                     case "sftp.writeText": doWriteText(req); break;
@@ -216,9 +231,12 @@ public class SshBridge {
             jsch.addIdentity("yunshu-" + sid + "-" + System.nanoTime(), key, null,
                     pass.isEmpty() ? null : pass.getBytes(StandardCharsets.UTF_8));
         }
-        Session session = jsch.getSession(h.optString("username"), h.optString("host"), h.optInt("port", 22));
+        String targetHost = h.optString("host");
+        int targetPort = h.optInt("port", 22);
+        jsch.setHostKeyRepository(new TofuRepository(context, targetHost, targetPort));
+        Session session = jsch.getSession(h.optString("username"), targetHost, targetPort);
         if (!useKey) session.setPassword(h.optString("password"));
-        session.setConfig("StrictHostKeyChecking", "no");
+        session.setConfig("StrictHostKeyChecking", "yes");
         session.setConfig("PreferredAuthentications", useKey ? "publickey" : "password,keyboard-interactive");
         session.setServerAliveInterval(15000);
         session.setServerAliveCountMax(4);
@@ -710,6 +728,126 @@ public class SshBridge {
         String token = req.optString("token", "");
         JSONObject out = TransportCrypto.request(base, path, method, body, token);
         ok(req.optString("reqId", ""), out);
+    }
+
+    /* -------------------------- 主机密钥校验 -------------------------- */
+
+    private void doHostKeyAnswer(JSONObject req) throws Exception {
+        String id = req.optString("id", "");
+        PendingHostKey p = pendingHostKeys.remove(id);
+        if (p != null) {
+            p.accepted = req.optBoolean("accept", false);
+            p.latch.countDown();
+        }
+        JSONObject out = new JSONObject();
+        out.put("ok", p != null);
+        ok(req.optString("reqId", ""), out);
+    }
+
+    private class TofuRepository implements HostKeyRepository {
+        private final Context ctx;
+        private final String host;
+        private final int port;
+
+        TofuRepository(Context ctx, String host, int port) {
+            this.ctx = ctx;
+            this.host = host == null ? "" : host;
+            this.port = port;
+        }
+
+        private String id() {
+            return host.toLowerCase() + "|" + port;
+        }
+
+        private SharedPreferences prefs() {
+            return ctx.getSharedPreferences(KNOWN_HOSTS_PREFS, Context.MODE_PRIVATE);
+        }
+
+        @Override
+        public int check(String h, byte[] key) {
+            try {
+                String fp = fingerprint(key);
+                String type = "ssh-host-key";
+                try {
+                    HostKey hk = new HostKey(host, port, key);
+                    type = hk.getType();
+                } catch (Exception ignored) {
+                }
+                SharedPreferences sp = prefs();
+                String oldFp = sp.getString("fp:" + id(), "");
+                String oldType = sp.getString("type:" + id(), "");
+                if (!oldFp.isEmpty() && oldFp.equals(fp)) return OK;
+
+                PendingHostKey p = new PendingHostKey();
+                String challenge = "hk_" + System.nanoTime();
+                pendingHostKeys.put(challenge, p);
+                JSONObject ev = new JSONObject();
+                ev.put("type", "hostkey");
+                ev.put("challengeId", challenge);
+                ev.put("host", host);
+                ev.put("port", port);
+                ev.put("status", oldFp.isEmpty() ? "unknown" : "changed");
+                ev.put("fingerprint", fp);
+                ev.put("keyType", type);
+                ev.put("oldFingerprint", oldFp);
+                ev.put("oldKeyType", oldType);
+                emit(ev);
+
+                boolean accepted = p.latch.await(60, TimeUnit.SECONDS);
+                pendingHostKeys.remove(challenge);
+                if (!accepted) return oldFp.isEmpty() ? NOT_INCLUDED : CHANGED;
+                sp.edit().putString("fp:" + id(), fp).putString("type:" + id(), type).apply();
+                return OK;
+            } catch (Exception e) {
+                return NOT_INCLUDED;
+            }
+        }
+
+        @Override
+        public void add(HostKey hostkey, UserInfo ui) {
+            try {
+                SharedPreferences sp = prefs();
+                byte[] key = Base64.decode(hostkey.getKey(), Base64.DEFAULT);
+                sp.edit().putString("fp:" + id(), fingerprint(key)).putString("type:" + id(), hostkey.getType()).apply();
+            } catch (Exception ignored) {
+            }
+        }
+
+        @Override
+        public void remove(String host, String type) {
+            try {
+                String key = (host == null ? "" : host.toLowerCase()) + "|" + port;
+                SharedPreferences sp = prefs();
+                sp.edit().remove("fp:" + key).remove("type:" + key).apply();
+            } catch (Exception ignored) {
+            }
+        }
+
+        @Override
+        public void remove(String host, String type, byte[] key) {
+            remove(host, type);
+        }
+
+        @Override
+        public String getKnownHostsRepositoryID() {
+            return "yunshu";
+        }
+
+        @Override
+        public HostKey[] getHostKey() {
+            return new HostKey[0];
+        }
+
+        @Override
+        public HostKey[] getHostKey(String host, String type) {
+            return new HostKey[0];
+        }
+    }
+
+    private static String fingerprint(byte[] key) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] digest = md.digest(key == null ? new byte[0] : key);
+        return "SHA256:" + Base64.encodeToString(digest, Base64.NO_WRAP).replaceAll("=+$", "");
     }
 
     /* ----------------------------- 回传 ----------------------------- */

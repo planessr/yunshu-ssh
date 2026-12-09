@@ -43,6 +43,7 @@
     capabilities: { sftp: true, downloads: true, persistent: true },
 
     connect: (opts) => call('connect', opts, 60000),
+    answerHostKey: (id, accept) => { send('hostkey.answer', { id, accept }); return Promise.resolve(); },
     testConnection: (host) => call('test', { host }, 60000),
     write: (sid, data) => send('write', { sid, data }),
     resize: (sid, cols, rows) => send('resize', { sid, cols, rows }),

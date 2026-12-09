@@ -6,6 +6,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 const ssh = require('./ssh');
 const sftp = require('./sftp');
+const hostkeys = require('./hostkeys');
 const updater = require('./updater');
 
 const VERSION = require('./package.json').version;
@@ -108,6 +109,8 @@ app.whenReady().then(() => {
     }
   ]));
 
+  hostkeys.init(path.join(app.getPath('userData'), 'known-hosts.json'));
+  hostkeys.setEmitter(emit);
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -128,6 +131,7 @@ ipcMain.on('ssh:write', (e, { sid, data }) => ssh.write(sid, data));
 ipcMain.on('ssh:resize', (e, { sid, cols, rows }) => ssh.resize(sid, cols, rows));
 ipcMain.on('ssh:close', (e, { sid }) => ssh.close(sid));
 ipcMain.handle('ssh:test', (e, host) => ssh.testConnection(host));
+ipcMain.handle('ssh:hostkey', (e, { id, accept }) => hostkeys.answer(id, !!accept));
 
 /* 本地终端：Windows 用 PowerShell，其它平台用 $SHELL */
 const localSessions = new Map();

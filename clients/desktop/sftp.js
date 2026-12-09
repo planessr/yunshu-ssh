@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Client } = require('ssh2');
+const hostkeys = require('./hostkeys');
 
 const pools = new Map();      // hostKey -> { client, sftp, ready, timer }
 const shellPools = new Map(); // hostKey -> { client, ready, timer }
@@ -24,6 +25,7 @@ function buildAuth(host) {
     base.password = host.password || '';
   }
   base.tryKeyboard = true;
+  base.hostVerifier = hostkeys.verifierFor(base.host, base.port, 'sftp-' + (host.id || 'host'));
   return base;
 }
 

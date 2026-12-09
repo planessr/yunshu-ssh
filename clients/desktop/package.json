@@ -33,6 +33,7 @@
       "main.js",
       "preload.js",
       "ssh.js",
+      "hostkeys.js",
       "transport-crypto.js",
       "sftp.js",
       "updater.js",

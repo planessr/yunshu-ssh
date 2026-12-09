@@ -1,10 +1,11 @@
 /* SSH 会话管理：终端会话 + 连接测试 */
 const { Client } = require('ssh2');
+const hostkeys = require('./hostkeys');
 
 const sessions = new Map();
 let seq = 0;
 
-function buildAuth(host) {
+function buildAuth(host, sid) {
   const base = {
     host: host.host,
     port: Number(host.port) || 22,
@@ -13,6 +14,7 @@ function buildAuth(host) {
     keepaliveInterval: 15000,
     keepaliveCountMax: 4
   };
+  base.hostVerifier = hostkeys.verifierFor(base.host, base.port, sid || '');
   if (host.authType === 'key' && host.privateKey && host.privateKey.trim()) {
     base.privateKey = host.privateKey;
     if (host.passphrase) base.passphrase = host.passphrase;
@@ -122,7 +124,7 @@ function startSession(opts, emit) {
     }
   });
 
-  client.connect(buildAuth(host));
+  client.connect(buildAuth(host, sid));
   return sid;
 }
 
@@ -163,7 +165,7 @@ function testConnection(host) {
     client.on('error', (e) => finish(e));
     client.on('close', () => { if (!done) finish(new Error('连接被关闭')); });
     setTimeout(() => finish(new Error('连接超时（20 秒）')), 22000);
-    try { client.connect(buildAuth(host)); } catch (e) { finish(e); }
+    try { client.connect(buildAuth(host, 'test-' + (host.id || 'host'))); } catch (e) { finish(e); }
   });
 }
 

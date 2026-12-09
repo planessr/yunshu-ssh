@@ -311,7 +311,7 @@ function renderAccountPopover() {
   const name = $('#acpName'), email = $('#acpEmail'), plan = $('#acpPlan'), logout = $('#acpLogout');
   if (!name || !email || !plan) return;
   name.textContent = logged ? a.nickname : '未登录';
-  email.textContent = logged ? a.email : '登录后同步主机、密钥与历史';
+  email.textContent = logged ? a.email : '登录后同步主机、私钥与历史';
   plan.textContent = logged ? a.planLabel.toUpperCase() : '本地模式';
   plan.className = 'acp-plan ' + (logged ? (a.isPro ? 'pro' : 'free') : 'local');
   if (logout) logout.hidden = !logged;
@@ -362,6 +362,44 @@ function promptBox(title, label, value = '', placeholder = '') {
         $('#pbVal').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = val(); close(); resolve(v); } };
       });
   });
+}
+
+/* ------------------------------ 主机指纹 ------------------------------ */
+let hostKeyPromptId = '';
+function hideHostKeyPrompt() {
+  const root = $('#hostKeyRoot');
+  if (root) root.hidden = true;
+  hostKeyPromptId = '';
+}
+function answerHostKey(accept) {
+  const id = hostKeyPromptId;
+  hideHostKeyPrompt();
+  if (!id) return;
+  try {
+    if (native.answerHostKey) native.answerHostKey(id, !!accept).catch(() => {});
+  } catch {}
+}
+function showHostKeyPrompt(ev) {
+  const changed = ev.status === 'changed';
+  hostKeyPromptId = ev.challengeId || '';
+  const hostText = `${ev.host || ''}:${ev.port || 22}`;
+  $('#hostKeyBox').innerHTML = `
+    <h2>${changed ? '服务器指纹已变化' : '确认服务器指纹'}</h2>
+    <div class="sub">${changed
+      ? '这台服务器出示的主机密钥和上次记录不一致。可能是重装系统或更换了 SSH 服务，也可能是有人冒充服务器。请先核对指纹，再决定是否继续。'
+      : '这是第一次连接这台服务器。请通过服务器控制台或管理员核对下面的指纹，确认后才会建立连接。'}</div>
+    <div class="hostkey-row"><span>${esc(hostText)}</span><span>${esc(ev.keyType || 'SSH 主机密钥')}</span></div>
+    <div class="hostkey-fp ${changed ? 'hostkey-warn' : ''}">${esc(ev.fingerprint || '')}</div>
+    ${changed ? `<div class="hostkey-row"><span>上次记录</span><span>${esc(ev.oldFingerprint || '')}</span></div>` : ''}
+    <div class="modal-actions">
+      <button class="ghost" id="hkCancel">取消连接</button>
+      <button class="primary" id="hkAccept">${changed ? '仍然信任并更新' : '信任并连接'}</button>
+    </div>`;
+  const root = $('#hostKeyRoot');
+  root.hidden = false;
+  $('#hostKeyMask').onclick = () => answerHostKey(false);
+  $('#hkCancel').onclick = () => answerHostKey(false);
+  $('#hkAccept').onclick = () => answerHostKey(true);
 }
 
 /* ------------------------------ 同步 ------------------------------ */
@@ -565,7 +603,7 @@ function renderAboutPage() {
         ${settingsRow('update', 'green', '⇪', '检查更新', updateSummary(), updateExtra())}
       </div>
     </section>
-    <div class="about-tip">更新会在 APP 内下载并校验安装包，完成后调用系统安装器，不会跳到浏览器。安装包覆盖安装，主机、密钥和设置都会保留。</div>`;
+    <div class="about-tip">更新会在 APP 内下载并校验安装包，完成后调用系统安装器，不会跳到浏览器。安装包覆盖安装，主机、私钥和设置都会保留。</div>`;
 }
 function refreshUpdateUI() {
   renderAccount();
@@ -873,7 +911,7 @@ function setSideView(view) {
   const map = {
     hosts: ['主机', '请输入要搜索的主机、IP 地址或分组', '新建主机'],
     packs: ['快捷指令', '搜索指令包 / 指令昵称 / 命令', '新建指令包'],
-    keys: ['密钥管理', '搜索密钥名称', '新建密钥']
+    keys: ['私钥', '搜索私钥名称', '添加私钥']
   };
   const cur = map[state.sideView];
   $('#homeTitle').textContent = cur[0];
@@ -881,7 +919,7 @@ function setSideView(view) {
   $('#homeToolbar').hidden = false;
   $('#btnLocalTerminal').hidden = native.platform !== 'desktop' || state.sideView !== 'hosts';
   $('#hostList').className = 'home-body' + (state.sideView === 'keys' ? ' key-list' : '');
-  $('#btnWelcomeAdd').innerHTML = state.sideView === 'hosts' ? '＋ 添加主机' : (state.sideView === 'packs' ? '＋ 新建指令包' : '＋ 新建密钥');
+  $('#btnWelcomeAdd').innerHTML = state.sideView === 'hosts' ? '＋ 添加主机' : (state.sideView === 'packs' ? '＋ 新建指令包' : '＋ 添加私钥');
   persist();
 }
 function renderSide() {
@@ -1277,7 +1315,7 @@ function resolveHostSecrets(host) {
   return out;
 }
 
-/* ------------------------------ 密钥管理 ------------------------------ */
+/* ------------------------------ 私钥管理 ------------------------------ */
 function renderKeys() {
   if (state.sideView !== 'keys') return;
   const list = $('#hostList');
@@ -1285,8 +1323,8 @@ function renderKeys() {
   const keys = !q ? (state.keys || []) : (state.keys || []).filter((k) => (k.name || '').toLowerCase().includes(q));
   if (!keys.length) {
     list.innerHTML = (state.keys || []).length
-      ? '<div class="empty-panel"><div class="empty-art">🔎</div><b>没有匹配的密钥</b><span>换个名称再搜一下。</span></div>'
-      : `<div class="empty-panel"><div class="empty-art">🔑</div><b>还没有保存的密钥</b><span>点上方「新建密钥」粘贴 OpenSSH / PEM 私钥。<br>之后新建主机时直接选这把钥匙，不用重复粘贴。</span></div>`;
+      ? '<div class="empty-panel"><div class="empty-art">🔎</div><b>没有匹配的私钥</b><span>换个名称再搜一下。</span></div>'
+      : `<div class="empty-panel"><div class="empty-art">🔑</div><b>还没有添加私钥</b><span>点上方「添加私钥」粘贴 OpenSSH / PEM 私钥。<br>之后新建主机时直接选这把钥匙，不用重复粘贴。</span></div>`;
     return;
   }
   list.innerHTML = `<div class="key-list">${keys.map((k) => {
@@ -1294,7 +1332,7 @@ function renderKeys() {
     return `<div class="key-row" data-key-row="${esc(k.id)}">
       <span class="key-ico">🔑</span>
       <div class="key-main">
-        <div class="key-name">${esc(k.name || '未命名密钥')}</div>
+        <div class="key-name">${esc(k.name || '未命名私钥')}</div>
         <div class="key-sub">${esc(head)} · ${esc(String(k.privateKey || '').length)} 字符</div>
       </div>
       <div class="key-actions">
@@ -1308,9 +1346,9 @@ function renderKeys() {
 function keyModal(key) {
   const isEdit = !!key;
   const k = key || { id: 'k_' + Date.now().toString(36), name: '', privateKey: '', passphrase: '', createdAt: nowIso(), updatedAt: nowIso() };
-  openModal(`<h2>${isEdit ? '编辑密钥' : '新建密钥'}</h2>
-    <div class="sub">私钥只保存在本机并随账号同步；主机引用密钥时不会重复保存私钥内容。</div>
-    <div class="field"><label>密钥名称</label><input id="kName" value="${esc(k.name)}" placeholder="例如：阿里云生产机" /></div>
+  openModal(`<h2>${isEdit ? '编辑私钥' : '添加私钥'}</h2>
+    <div class="sub">私钥默认仅保存在本机；登录并开通订阅同步后，会随账号同步到其他客户端。主机引用私钥时不会重复保存私钥内容。</div>
+    <div class="field"><label>私钥名称</label><input id="kName" value="${esc(k.name)}" placeholder="例如：阿里云生产机" /></div>
     <div class="field"><label>私钥内容（OpenSSH / PEM）</label><textarea id="kKey" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----">${esc(k.privateKey)}</textarea></div>
     <div class="field"><label>私钥口令（可选）</label><input id="kPass" type="password" value="${esc(k.passphrase || '')}" /></div>
     <div class="modal-actions"><button class="ghost" id="kCancel">取消</button><button class="primary" id="kSave">保存</button></div>`, (close) => {
@@ -1318,13 +1356,13 @@ function keyModal(key) {
     $('#kSave').onclick = () => {
       const name = $('#kName').value.trim();
       const privateKey = $('#kKey').value.trim();
-      if (!name) return toast('请填写密钥名称', 'err');
+      if (!name) return toast('请填写私钥名称', 'err');
       if (!privateKey) return toast('请粘贴私钥内容', 'err');
       const item = { ...k, name, privateKey, passphrase: $('#kPass').value, updatedAt: nowIso() };
       if (isEdit) state.keys = state.keys.map((x) => (x.id === item.id ? item : x));
       else state.keys.unshift(item);
       persist(); renderKeys(); renderHosts(); close(); syncApi.schedule();
-      toast(isEdit ? '密钥已更新' : '密钥已保存', 'ok');
+      toast(isEdit ? '私钥已更新' : '私钥已保存', 'ok');
     };
   });
 }
@@ -1337,11 +1375,11 @@ $('#hostList').addEventListener('click', async (e) => {
   if (del) {
     const k = state.keys.find((x) => x.id === del.dataset.keyDel);
     if (!k) return;
-    if (!(await confirmBox('删除密钥', `确定删除「${k.name || '未命名密钥'}」？引用它的主机会改成手动填写私钥。`, '删除'))) return;
+    if (!(await confirmBox('删除私钥', `确定删除「${k.name || '未命名私钥'}」？引用它的主机会改成手动填写私钥。`, '删除'))) return;
     state.keys = state.keys.filter((x) => x.id !== k.id);
     state.deletedKeys.push({ id: k.id, updatedAt: nowIso() });
     persist(); renderKeys(); renderHosts(); syncApi.schedule();
-    toast('密钥已删除');
+    toast('私钥已删除');
   }
 });
 
@@ -1496,7 +1534,7 @@ function openStorageManager() {
     <div class="info-list" style="padding:0">
       <div class="info-row"><span>主机</span><span>${state.hosts.length} 台</span></div>
       <div class="info-row"><span>快捷指令</span><span>${(state.snippets || []).length} 个指令包</span></div>
-      <div class="info-row"><span>密钥</span><span>${(state.keys || []).length} 个</span></div>
+      <div class="info-row"><span>私钥</span><span>${(state.keys || []).length} 个</span></div>
     </div>
     <div class="modal-actions"><button class="ghost" id="stCancel">关闭</button><button class="danger ghost" id="stWipe">清空本地数据</button></div>`, (close) => {
     $('#stCancel').onclick = close;
@@ -1580,7 +1618,7 @@ function hostModal(host) {
   const h = host || { id: uid(), name: '', host: '', port: 22, username: '', authType: 'password', password: '', privateKey: '', passphrase: '', group: '', persistent: false, os: 'auto', detectedOs: '' };
   const showKey = h.authType === 'key';
   const hasSavedKey = !!(h.keyId && (state.keys || []).some((k) => k.id === h.keyId));
-  const keyOptions = (state.keys || []).map((k) => `<option value="${esc(k.id)}" ${h.keyId === k.id ? 'selected' : ''}>${esc(k.name || '未命名密钥')}</option>`).join('');
+  const keyOptions = (state.keys || []).map((k) => `<option value="${esc(k.id)}" ${h.keyId === k.id ? 'selected' : ''}>${esc(k.name || '未命名私钥')}</option>`).join('');
   const osOptions = ['auto', 'ubuntu', 'debian', 'centos', 'rocky', 'almalinux', 'fedora', 'alpine', 'arch', 'opensuse', 'openwrt', 'kali', 'freebsd', 'linux', 'windows', 'macos']
     .map((k) => `<option value="${k}" ${(h.os || 'auto') === k ? 'selected' : ''}>${k === 'auto' ? '自动识别（连接后按系统显示）' : (OS_ICONS[k] ? OS_ICONS[k].label : k)}</option>`).join('');
   openModal(`
@@ -1606,7 +1644,7 @@ function hostModal(host) {
     </div>
     <div id="pwdBox" class="field" ${showKey ? 'hidden' : ''}><label>密码</label><input id="fPwd" type="password" value="${esc(h.password)}" /></div>
     <div id="keyBox" ${showKey ? '' : 'hidden'}>
-      <div class="field"><label>使用已保存密钥</label>
+      <div class="field"><label>使用已保存的私钥</label>
         <select id="fKeySel"><option value="">手动粘贴私钥</option>${keyOptions}</select>
       </div>
       <div id="manualKeyBox" ${hasSavedKey ? 'hidden' : ''}>
@@ -2216,6 +2254,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTabMe
 
 /* ------------------------------ 事件订阅 ------------------------------ */
 native.onEvent((ev) => {
+  if (ev.type === 'hostkey') { showHostKeyPrompt(ev); return; }
   const tab = tabs.get(ev.sid);
   if (ev.type === 'update') {
     if (ev.phase === 'download') {
@@ -2686,7 +2725,7 @@ function openSyncModal(mode = 'login', preset = {}) {
   openModal(`<h2>${reg ? '注册同步账号' : '登录同步账号'}</h2>
     <div class="sub">${reg
       ? '用管理员发的邀请码注册，免费版含 5 台主机、2 台设备。'
-      : '登录后，主机、密钥、命令历史、传输记录会在 Windows 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
+      : '登录并开通订阅后，主机、私钥、命令历史、传输记录会在 Windows、macOS 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
     ${SHOW_SERVER_FIELD
       ? `<div class="field"><label>服务地址</label><input id="sUrl" placeholder="https://ssh.example.com" value="${esc(url)}" /></div>`
       : '<div class="sync-official">已连接官方同步服务，无需填写地址</div>'}
@@ -3063,7 +3102,7 @@ function afterAccountDeleted() {
 
 function deleteAccountModal() {
   openModal(`<h2>删除账户</h2>
-    <div class="sub danger-text">此操作会永久删除服务器上的账号、主机、快捷指令、密钥和同步数据，无法恢复。</div>
+    <div class="sub danger-text">此操作会永久删除服务器上的账号、主机、快捷指令、私钥和同步数据，无法恢复。</div>
     <div class="field"><label>输入登录密码确认</label><input id="delPwd" type="password" autocomplete="current-password"></div>
     <div class="modal-actions"><button class="ghost" id="delCancel">取消</button><button class="danger" id="delOk">永久删除</button></div>`, (close) => {
     $('#delCancel').onclick = close;

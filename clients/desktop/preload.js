@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('yunshu', {
   capabilities: { sftp: true, downloads: true, persistent: true },
 
   connect: (opts) => ipcRenderer.invoke('ssh:connect', opts),
+  answerHostKey: (id, accept) => ipcRenderer.invoke('ssh:hostkey', { id, accept }),
   testConnection: (host) => ipcRenderer.invoke('ssh:test', host),
   localStart: (sid) => ipcRenderer.invoke('local:start', { sid }),
   localWrite: (sid, data) => ipcRenderer.send('local:write', { sid, data }),
