@@ -39,7 +39,7 @@ a { color: var(--green); }
 .auth-card { position: relative; width: min(420px, 100%); padding: 34px; border: 1px solid var(--line); border-radius: 20px; background: rgba(10, 17, 14, .88); box-shadow: var(--shadow); backdrop-filter: blur(18px); }
 .auth-card h1 { margin: 14px 0 4px; font-size: 24px; letter-spacing: -.02em; }
 .auth-card h1 span { color: var(--muted); font-size: 14px; font-weight: 500; letter-spacing: .08em; margin-left: 6px; }
-.brand-mark { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 12px; background: linear-gradient(145deg, #2fe092, #0f8d61); color: #03150e; font-weight: 800; letter-spacing: -.04em; box-shadow: 0 8px 26px rgba(61,220,151,.3); overflow: hidden; }
+.brand-mark { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 12px; background: transparent; color: #03150e; font-weight: 800; letter-spacing: -.04em; box-shadow: 0 8px 26px rgba(61,220,151,.22); overflow: hidden; }
 .brand-mark img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .brand-mark.small { width: 36px; height: 36px; border-radius: 10px; font-size: 13px; }
 .auth-form { display: grid; gap: 14px; margin-top: 22px; }
