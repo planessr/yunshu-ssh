@@ -1,5 +1,7 @@
 package com.yunshu.ssh;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -125,10 +127,46 @@ public class SshBridge {
                     case "update.install": ok(reqId, new AppUpdater(context, this::emit).install()); break;
                     case "backup.export": ok(reqId, new JSONObject().put("canceled", true)); break;
                     case "backup.import": ok(reqId, JSONObject.NULL); break;
+                    case "clipboard.write": doClipboardWrite(reqId, req); break;
+                    case "clipboard.read": doClipboardRead(reqId); break;
                     default: fail(reqId, "未知操作：" + action);
                 }
             } catch (Exception e) {
                 fail(reqId, friendly(e));
+            }
+        });
+    }
+
+    /* ----------------------------- 剪贴板 ----------------------------- */
+
+    private void doClipboardWrite(String reqId, JSONObject req) {
+        final String text = req.optString("text", "");
+        web.post(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) throw new IllegalStateException("系统剪贴板不可用");
+                cm.setPrimaryClip(ClipData.newPlainText("云枢 SSH", text));
+                ok(reqId, true);
+            } catch (Exception e) {
+                fail(reqId, "写入剪贴板失败：" + e.getMessage());
+            }
+        });
+    }
+
+    private void doClipboardRead(String reqId) {
+        web.post(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) throw new IllegalStateException("系统剪贴板不可用");
+                ClipData clip = cm.getPrimaryClip();
+                String text = "";
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence cs = clip.getItemAt(0).coerceToText(context);
+                    text = cs == null ? "" : cs.toString();
+                }
+                ok(reqId, text);
+            } catch (Exception e) {
+                fail(reqId, "读取剪贴板失败：" + e.getMessage());
             }
         });
     }

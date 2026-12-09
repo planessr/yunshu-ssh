@@ -2029,10 +2029,23 @@ async function connectHost(host, opts) {
   });
 
   // 终端复制/粘贴：Windows 支持 Ctrl+C（有选中时复制，无选中继续发送 SIGINT）、Ctrl+V
+  const writeClipboard = async (text) => {
+    const value = String(text == null ? '' : text);
+    if (!value) throw new Error('没有可复制的内容');
+    if (native.clipboardWrite) {
+      const result = await Promise.resolve(native.clipboardWrite(value));
+      if (result !== false) return true;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+    throw new Error('系统剪贴板不可用');
+  };
   const copyTermSelection = () => {
     const s = term.getSelection();
     if (!s) return false;
-    native.clipboardWrite(s);
+    writeClipboard(s).catch((e) => toast('复制失败：' + e.message, 'err'));
     return true;
   };
   const pasteIntoTerm = () => {
@@ -2041,8 +2054,7 @@ async function connectHost(host, opts) {
   const copySelectionWithToast = () => {
     const sel = term.getSelection();
     if (!sel) return false;
-    native.clipboardWrite(sel);
-    toast('已复制选中内容', 'ok');
+    writeClipboard(sel).then(() => toast('已复制选中内容', 'ok')).catch((e) => toast('复制失败：' + e.message, 'err'));
     return true;
   };
   const copyAllTerm = () => {
@@ -2051,8 +2063,7 @@ async function connectHost(host, opts) {
     term.clearSelection();
     const all = String(raw || '').replace(/[ \t]+$/gm, '').replace(/\n+$/, '');
     if (!all) return toast('终端没有可复制的内容', 'err');
-    native.clipboardWrite(all);
-    toast('已复制全部', 'ok');
+    writeClipboard(all).then(() => toast('已复制全部', 'ok')).catch((e) => toast('复制失败：' + e.message, 'err'));
   };
 
   // 安卓 WebView 里 xterm 自己的选区既不一定产生，也不一定画得出来。
@@ -2205,15 +2216,24 @@ async function connectHost(host, opts) {
     layer.querySelector('.term-select-cancel').addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation(); stopTermSelect();
     });
-    termSelCopy.addEventListener('click', (e) => {
+    termSelCopy.addEventListener('click', async (e) => {
       e.preventDefault(); e.stopPropagation();
       const text = selectionText();
       if (!text) return toast('先拖动选择要复制的文字', 'err');
-      native.clipboardWrite(text);
-      try { navigator.vibrate && navigator.vibrate(14); } catch {}
-      termSelCount.textContent = '已复制 ' + text.replace(/\n/g, '').length + ' 个字符';
-      termSelCopy.textContent = '已复制';
-      setTimeout(() => { if (termSelCopy) termSelCopy.textContent = '复制'; }, 1200);
+      termSelCopy.disabled = true;
+      try {
+        await writeClipboard(text);
+        try { navigator.vibrate && navigator.vibrate(14); } catch {}
+        termSelCount.textContent = '已复制 ' + text.replace(/\n/g, '').length + ' 个字符';
+        termSelCopy.textContent = '已复制';
+        setTimeout(() => { if (termSelCopy) termSelCopy.textContent = '复制'; }, 1200);
+      } catch (err) {
+        termSelCount.textContent = '复制失败：' + err.message;
+        termSelCopy.textContent = '重试';
+        setTimeout(() => { if (termSelCopy) termSelCopy.textContent = '复制'; }, 1600);
+      } finally {
+        if (termSelCopy) termSelCopy.disabled = false;
+      }
     });
     termSelTouch.addEventListener('contextmenu', (e) => {
       e.preventDefault(); e.stopPropagation();

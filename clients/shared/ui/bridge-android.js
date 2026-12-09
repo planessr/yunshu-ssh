@@ -54,8 +54,8 @@
     onEvent: (cb) => { listeners.push(cb); return () => {}; },
 
     setSelection: () => {},
-    clipboardRead: () => Promise.resolve(''),
-    clipboardWrite: () => {},
+    clipboardRead: () => call('clipboard.read', {}, 15000),
+    clipboardWrite: (text) => call('clipboard.write', { text: String(text == null ? '' : text) }, 15000),
 
     sftp: {
       list: (host, dir) => call('sftp.list', { host, dir }),
