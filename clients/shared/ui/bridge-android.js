@@ -44,6 +44,9 @@
 
     connect: (opts) => call('connect', opts, 60000),
     answerHostKey: (id, accept) => { send('hostkey.answer', { id, accept }); return Promise.resolve(); },
+    hostKeysList: () => call('hostkeys.list', {}, 30000),
+    hostKeyDelete: (id) => call('hostkeys.delete', { id }, 30000),
+    hostKeyClear: () => call('hostkeys.clear', {}, 30000),
     testConnection: (host) => call('test', { host }, 60000),
     write: (sid, data) => send('write', { sid, data }),
     resize: (sid, cols, rows) => send('resize', { sid, cols, rows }),

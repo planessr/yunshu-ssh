@@ -132,6 +132,9 @@ ipcMain.on('ssh:resize', (e, { sid, cols, rows }) => ssh.resize(sid, cols, rows)
 ipcMain.on('ssh:close', (e, { sid }) => ssh.close(sid));
 ipcMain.handle('ssh:test', (e, host) => ssh.testConnection(host));
 ipcMain.handle('ssh:hostkey', (e, { id, accept }) => hostkeys.answer(id, !!accept));
+ipcMain.handle('hostkeys:list', () => hostkeys.list());
+ipcMain.handle('hostkeys:delete', (e, id) => hostkeys.remove(String(id || '')));
+ipcMain.handle('hostkeys:clear', () => hostkeys.clear());
 
 /* 本地终端：Windows 用 PowerShell，其它平台用 $SHELL */
 const localSessions = new Map();

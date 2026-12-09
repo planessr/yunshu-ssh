@@ -141,7 +141,22 @@ function verifierFor(host, port, sid) {
 }
 
 function list() {
-  return Object.keys(entries).map((k) => Object.assign({ id: k }, entries[k]));
+  return Object.keys(entries)
+    .map((k) => Object.assign({ id: k }, entries[k]))
+    .sort((a, b) => String(b.lastSeen || '').localeCompare(String(a.lastSeen || '')));
 }
 
-module.exports = { init, setEmitter, verify, verifierFor, answer, list };
+function remove(id) {
+  if (!Object.prototype.hasOwnProperty.call(entries, id)) return false;
+  delete entries[id];
+  save();
+  return true;
+}
+
+function clear() {
+  entries = {};
+  save();
+  return true;
+}
+
+module.exports = { init, setEmitter, verify, verifierFor, answer, list, remove, clear };

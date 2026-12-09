@@ -384,6 +384,15 @@ button { cursor: pointer; }
 .key-row .key-actions { display: flex; gap: 4px; }
 .key-row .key-actions button { border: 0; background: transparent; color: #7b8c9b; padding: 2px 5px; font-size: 12px; }
 .key-row .key-actions button:hover { color: var(--text); }
+.hostkey-manage-row .key-ico { background: rgba(76,155,255,.1); color: #6cb6ff; }
+.hostkey-manage-fp {
+  margin-top: 5px; font-family: var(--mono); font-size: 10.5px; line-height: 1.5;
+  color: #8fb3ca; word-break: break-all;
+}
+.hostkey-manage-note {
+  margin-top: 10px; padding: 9px 11px; border: 1px dashed #243443; border-radius: 8px;
+  color: #7f93a3; font-size: 10.5px; line-height: 1.6;
+}
 
 @media (max-width: 860px) {
   .home { padding: 12px 14px 10px; }
@@ -397,7 +406,7 @@ button { cursor: pointer; }
 
 /* hidden 属性优先于 .home 的 flex 布局 */
 .home[hidden] { display: none !important; }
-#btnLocalTerminal[hidden], #homeToolbar[hidden] { display: none !important; }
+#btnLocalTerminal[hidden], #homeToolbar[hidden], #btnHostKeyClear[hidden], #btnWelcomeAdd[hidden] { display: none !important; }
 .empty-recent { padding: 18px 12px; border: 1px dashed #1f2d39; border-radius: 9px; color: #6f8090; font-size: 11.5px; line-height: 1.7; }
 
 #keybar[hidden] { display: none !important; }

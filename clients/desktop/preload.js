@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('yunshu', {
 
   connect: (opts) => ipcRenderer.invoke('ssh:connect', opts),
   answerHostKey: (id, accept) => ipcRenderer.invoke('ssh:hostkey', { id, accept }),
+  hostKeysList: () => ipcRenderer.invoke('hostkeys:list'),
+  hostKeyDelete: (id) => ipcRenderer.invoke('hostkeys:delete', id),
+  hostKeyClear: () => ipcRenderer.invoke('hostkeys:clear'),
   testConnection: (host) => ipcRenderer.invoke('ssh:test', host),
   localStart: (sid) => ipcRenderer.invoke('local:start', { sid }),
   localWrite: (sid, data) => ipcRenderer.send('local:write', { sid, data }),

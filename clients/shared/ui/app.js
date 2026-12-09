@@ -99,7 +99,7 @@ function load() {
     out.deletedKeys = Array.isArray(out.deletedKeys) ? out.deletedKeys : [];
     out.recent = out.recent && typeof out.recent === 'object' && !Array.isArray(out.recent) ? out.recent : {};
     out.recentHidden = out.recentHidden && typeof out.recentHidden === 'object' && !Array.isArray(out.recentHidden) ? out.recentHidden : {};
-    if (!['hosts', 'packs', 'keys'].includes(out.sideView)) out.sideView = 'hosts';
+    if (!['hosts', 'packs', 'keys', 'hostkeys'].includes(out.sideView)) out.sideView = 'hosts';
     return out;
   } catch { return DEFAULTS(); }
 }
@@ -899,6 +899,8 @@ function mergeList(a, b, cap) {
 
 /* ------------------------------ 主机 ------------------------------ */
 let activeFilter = '';
+let hostKeyItems = [];
+let hostKeyLoading = false;
 function clearFilter() {
   activeFilter = '';
   const input = $('#search');
@@ -906,26 +908,30 @@ function clearFilter() {
 }
 
 function setSideView(view) {
-  state.sideView = (view === 'packs' || view === 'keys') ? view : 'hosts';
+  state.sideView = ['hosts', 'packs', 'keys', 'hostkeys'].includes(view) ? view : 'hosts';
   $('.side-nav').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.side === state.sideView));
   const map = {
     hosts: ['主机', '请输入要搜索的主机、IP 地址或分组', '新建主机'],
     packs: ['快捷指令', '搜索指令包 / 指令昵称 / 命令', '新建指令包'],
-    keys: ['私钥', '搜索私钥名称', '添加私钥']
+    keys: ['私钥', '搜索私钥名称', '添加私钥'],
+    hostkeys: ['主机指纹', '搜索主机、IP 或指纹', '添加主机']
   };
   const cur = map[state.sideView];
   $('#homeTitle').textContent = cur[0];
   $('#search').placeholder = cur[1];
   $('#homeToolbar').hidden = false;
   $('#btnLocalTerminal').hidden = native.platform !== 'desktop' || state.sideView !== 'hosts';
-  $('#hostList').className = 'home-body' + (state.sideView === 'keys' ? ' key-list' : '');
+  $('#hostList').className = 'home-body' + (state.sideView === 'keys' || state.sideView === 'hostkeys' ? ' key-list' : '');
+  $('#btnWelcomeAdd').hidden = state.sideView === 'hostkeys';
   $('#btnWelcomeAdd').innerHTML = state.sideView === 'hosts' ? '＋ 添加主机' : (state.sideView === 'packs' ? '＋ 新建指令包' : '＋ 添加私钥');
+  $('#btnHostKeyClear').hidden = state.sideView !== 'hostkeys';
   persist();
 }
 function renderSide() {
   setSideView(state.sideView);
   if (state.sideView === 'packs') renderPacks();
   else if (state.sideView === 'keys') renderKeys();
+  else if (state.sideView === 'hostkeys') renderHostKeys();
   else renderHosts();
 }
 function recentAt(h) {
@@ -1343,6 +1349,56 @@ function renderKeys() {
   }).join('')}</div>`;
 }
 
+/* ------------------------------ 主机指纹 ------------------------------ */
+function fmtHostKeyTime(value) {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+async function loadHostKeys() {
+  if (!native || typeof native.hostKeysList !== 'function') return null;
+  return native.hostKeysList();
+}
+
+async function renderHostKeys() {
+  if (state.sideView !== 'hostkeys') return;
+  const list = $('#hostList');
+  if (hostKeyLoading) return;
+  hostKeyLoading = true;
+  list.innerHTML = '<div class="empty-panel"><div class="empty-art">🛡️</div><b>正在读取指纹记录</b><span>指纹保存在本机。</span></div>';
+  let items = null;
+  try { items = await loadHostKeys(); }
+  catch { toast('读取主机指纹失败', 'err'); }
+  hostKeyLoading = false;
+  hostKeyItems = Array.isArray(items) ? [...items].sort((a, b) => String(b.lastSeen || '').localeCompare(String(a.lastSeen || ''))) : [];
+  if (state.sideView !== 'hostkeys') return;
+  updateMobileChrome();
+
+  const q = activeFilter.trim().toLowerCase();
+  const rows = !q ? hostKeyItems : hostKeyItems.filter((h) => [h.host, h.port, h.fingerprint, h.keyType].some((v) => String(v || '').toLowerCase().includes(q)));
+  if (!hostKeyItems.length) {
+    list.innerHTML = `<div class="empty-panel"><div class="empty-art">🛡️</div><b>还没有指纹记录</b><span>首次连接服务器时确认 SHA256 指纹，之后会自动记录在这里。<br>指纹只保存在本机，不随订阅同步。</span></div>`;
+    return;
+  }
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty-panel"><div class="empty-art">🔎</div><b>没有匹配的指纹</b><span>换个主机名、端口或指纹片段再搜一下。</span></div>';
+    return;
+  }
+  list.innerHTML = `<div class="key-list hostkey-manage-list">${rows.map((h) => `
+    <div class="key-row hostkey-manage-row" data-hostkey-row="${esc(h.id)}">
+      <span class="key-ico">🛡️</span>
+      <div class="key-main">
+        <div class="key-name">${esc(h.host || '未知主机')}:${esc(h.port || 22)}</div>
+        <div class="key-sub">${esc(h.keyType || '未知密钥类型')} · 首次 ${esc(fmtHostKeyTime(h.firstSeen))} · 最近 ${esc(fmtHostKeyTime(h.lastSeen))}</div>
+        <div class="hostkey-manage-fp">${esc(h.fingerprint || '')}</div>
+      </div>
+      <div class="key-actions"><button data-hostkey-del="${esc(h.id)}" title="删除这条指纹">✕</button></div>
+    </div>`).join('')}</div>
+    <div class="hostkey-manage-note">指纹仅保存在本机，不随订阅同步。删除后，下次连接会重新确认。</div>`;
+}
+
 function keyModal(key) {
   const isEdit = !!key;
   const k = key || { id: 'k_' + Date.now().toString(36), name: '', privateKey: '', passphrase: '', createdAt: nowIso(), updatedAt: nowIso() };
@@ -1368,6 +1424,20 @@ function keyModal(key) {
 }
 
 $('#hostList').addEventListener('click', async (e) => {
+  if (state.sideView === 'hostkeys') {
+    const del = e.target.closest('[data-hostkey-del]');
+    if (!del) return;
+    const item = hostKeyItems.find((x) => x.id === del.dataset.hostkeyDel);
+    if (!item) return;
+    if (!(await confirmBox('删除主机指纹', `确定删除「${item.host}:${item.port}」的指纹记录？下次连接会重新确认服务器身份。`, '删除'))) return;
+    try {
+      const res = await native.hostKeyDelete(item.id);
+      if (res === false || (res && res.ok === false)) toast('没有找到这条指纹', 'err');
+      else toast('指纹已删除', 'ok');
+    } catch { toast('删除指纹失败', 'err'); return; }
+    renderHostKeys();
+    return;
+  }
   if (state.sideView !== 'keys') return;
   const edit = e.target.closest('[data-key-edit]');
   if (edit) { const k = state.keys.find((x) => x.id === edit.dataset.keyEdit); if (k) keyModal(k); return; }
@@ -1734,12 +1804,13 @@ function updateMobileChrome() {
   const page = mobilePage;
   document.querySelectorAll('#mobileNav [data-mobile]').forEach((b) => {
     const key = b.dataset.mobile;
-    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'terminal'].includes(page)) || (key === 'me' && ['settings', 'account', 'about'].includes(page));
+    const active = key === page || (key === 'control' && ['hosts', 'packs', 'keys', 'hostkeys', 'terminal'].includes(page)) || (key === 'me' && ['settings', 'account', 'about'].includes(page));
     b.classList.toggle('active', active);
   });
   $('#mobileHostCount').textContent = String(state.hosts.length);
   $('#mobilePackCount').textContent = String((state.snippets || []).length);
   $('#mobileKeyCount').textContent = String((state.keys || []).length);
+  $('#mobileHostKeyCount').textContent = String(hostKeyItems.length);
   if (desktopNavMode) {
     const tabsBar = $('#tabs');
     const status = $('#statusbar');
@@ -1784,8 +1855,8 @@ function showMobilePage(page) {
   if (page === 'terminal' && mobilePage !== 'terminal') mobilePreviousPage = mobilePage;
   mobilePage = page;
   for (const t of tabs.values()) t.wrap.classList.toggle('hidden', page !== 'terminal' || t.sid !== activeSid);
-  $('#welcome').hidden = !['hosts', 'packs', 'keys'].includes(page);
-  if (['hosts', 'packs', 'keys'].includes(page)) {
+  $('#welcome').hidden = !['hosts', 'packs', 'keys', 'hostkeys'].includes(page);
+  if (['hosts', 'packs', 'keys', 'hostkeys'].includes(page)) {
     setSideView(page);
     renderSide();
   } else if (page === 'connect') {
@@ -3219,6 +3290,18 @@ $('#btnWelcomeAdd').onclick = () => {
   else if (state.sideView === 'keys') keyModal(null);
   else hostModal(null);
 };
+$('#btnHostKeyClear').onclick = async () => {
+  if (!hostKeyItems.length) return toast('还没有可清除的指纹');
+  if (!(await confirmBox('清除全部主机指纹', `将删除本机保存的 ${hostKeyItems.length} 条指纹记录。之后连接服务器都需要重新确认身份。`, '全部清除'))) return;
+  try {
+    const res = await native.hostKeyClear();
+    if (res && res.ok === false) return toast('清除失败', 'err');
+  } catch { return toast('清除指纹失败', 'err'); }
+  hostKeyItems = [];
+  updateMobileChrome();
+  renderHostKeys();
+  toast('已清除本机指纹', 'ok');
+};
 $('#btnSettings').onclick = () => settingsModal();
 $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
 
@@ -3364,7 +3447,7 @@ window.YunshuBack = function () {
     return 'handled';
   }
   if (mobilePage === 'connect' || mobilePage === 'me') { showMobilePage('control'); return 'handled'; }
-  if (['hosts', 'packs', 'keys'].includes(mobilePage)) { showMobilePage('control'); return 'handled'; }
+  if (['hosts', 'packs', 'keys', 'hostkeys'].includes(mobilePage)) { showMobilePage('control'); return 'handled'; }
   return 'exit';
 };
 
@@ -3818,6 +3901,11 @@ syncApi.badge();
 if (desktopShell && syncApi.usable()) refreshAccountPage();
 if (isMobile() || desktopNavMode) showMobilePage('control');
 updateMobileChrome();
+if (native && typeof native.hostKeysList === 'function') {
+  loadHostKeys()
+    .then((items) => { hostKeyItems = Array.isArray(items) ? items : []; updateMobileChrome(); })
+    .catch(() => {});
+}
 maybeAutoCheckUpdate();
 setTimeout(() => renderSide(), 0);
 

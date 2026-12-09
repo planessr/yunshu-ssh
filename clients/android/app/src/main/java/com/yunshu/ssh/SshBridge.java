@@ -109,6 +109,9 @@ public class SshBridge {
                     case "close": doClose(req); break;
                     case "test": doTest(req); break;
                     case "hostkey.answer": doHostKeyAnswer(req); break;
+                    case "hostkeys.list": doHostKeysList(req); break;
+                    case "hostkeys.delete": doHostKeyDelete(req); break;
+                    case "hostkeys.clear": doHostKeyClear(req); break;
                     case "sftp.list": doList(req); break;
                     case "sftp.readText": doReadText(req); break;
                     case "sftp.writeText": doWriteText(req); break;
@@ -744,6 +747,56 @@ public class SshBridge {
         ok(req.optString("reqId", ""), out);
     }
 
+    private void doHostKeysList(JSONObject req) throws Exception {
+        SharedPreferences sp = context.getSharedPreferences(KNOWN_HOSTS_PREFS, Context.MODE_PRIVATE);
+        JSONArray list = new JSONArray();
+        for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+            String key = e.getKey();
+            if (!key.startsWith("fp:") || e.getValue() == null) continue;
+            String id = key.substring(3);
+            int split = id.lastIndexOf('|');
+            String host = split > 0 ? id.substring(0, split) : id;
+            int port = 22;
+            if (split > 0) {
+                try { port = Integer.parseInt(id.substring(split + 1)); } catch (Exception ignored) {}
+            }
+            JSONObject item = new JSONObject();
+            item.put("id", id);
+            item.put("host", host);
+            item.put("port", port);
+            item.put("fingerprint", String.valueOf(e.getValue()));
+            item.put("keyType", sp.getString("type:" + id, ""));
+            item.put("firstSeen", sp.getString("first:" + id, ""));
+            item.put("lastSeen", sp.getString("last:" + id, ""));
+            list.put(item);
+        }
+        ok(req.optString("reqId", ""), list);
+    }
+
+    private void doHostKeyDelete(JSONObject req) throws Exception {
+        String id = req.optString("id", "");
+        SharedPreferences sp = context.getSharedPreferences(KNOWN_HOSTS_PREFS, Context.MODE_PRIVATE);
+        boolean removed = sp.contains("fp:" + id);
+        sp.edit().remove("fp:" + id).remove("type:" + id).remove("first:" + id).remove("last:" + id).apply();
+        JSONObject out = new JSONObject();
+        out.put("ok", removed);
+        ok(req.optString("reqId", ""), out);
+    }
+
+    private void doHostKeyClear(JSONObject req) throws Exception {
+        SharedPreferences sp = context.getSharedPreferences(KNOWN_HOSTS_PREFS, Context.MODE_PRIVATE);
+        sp.edit().clear().apply();
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        ok(req.optString("reqId", ""), out);
+    }
+
+    private static String hostKeyNow() {
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US);
+        f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return f.format(new java.util.Date());
+    }
+
     private class TofuRepository implements HostKeyRepository {
         private final Context ctx;
         private final String host;
@@ -796,7 +849,13 @@ public class SshBridge {
                 boolean accepted = p.latch.await(60, TimeUnit.SECONDS);
                 pendingHostKeys.remove(challenge);
                 if (!accepted) return oldFp.isEmpty() ? NOT_INCLUDED : CHANGED;
-                sp.edit().putString("fp:" + id(), fp).putString("type:" + id(), type).apply();
+                String now = hostKeyNow();
+                SharedPreferences.Editor ed = sp.edit()
+                        .putString("fp:" + id(), fp)
+                        .putString("type:" + id(), type)
+                        .putString("last:" + id(), now);
+                if (sp.getString("first:" + id(), "").isEmpty()) ed.putString("first:" + id(), now);
+                ed.apply();
                 return OK;
             } catch (Exception e) {
                 return NOT_INCLUDED;
@@ -808,7 +867,13 @@ public class SshBridge {
             try {
                 SharedPreferences sp = prefs();
                 byte[] key = Base64.decode(hostkey.getKey(), Base64.DEFAULT);
-                sp.edit().putString("fp:" + id(), fingerprint(key)).putString("type:" + id(), hostkey.getType()).apply();
+                String now = hostKeyNow();
+                SharedPreferences.Editor ed = sp.edit()
+                        .putString("fp:" + id(), fingerprint(key))
+                        .putString("type:" + id(), hostkey.getType())
+                        .putString("last:" + id(), now);
+                if (sp.getString("first:" + id(), "").isEmpty()) ed.putString("first:" + id(), now);
+                ed.apply();
             } catch (Exception ignored) {
             }
         }
@@ -818,7 +883,7 @@ public class SshBridge {
             try {
                 String key = (host == null ? "" : host.toLowerCase()) + "|" + port;
                 SharedPreferences sp = prefs();
-                sp.edit().remove("fp:" + key).remove("type:" + key).apply();
+                sp.edit().remove("fp:" + key).remove("type:" + key).remove("first:" + key).remove("last:" + key).apply();
             } catch (Exception ignored) {
             }
         }
