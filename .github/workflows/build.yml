@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Stamp release commit
+        run: node scripts/stamp-release.js
       - name: Install deps
         working-directory: clients/desktop
         run: npm ci
@@ -46,6 +48,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Stamp release commit
+        run: node scripts/stamp-release.js
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -87,6 +94,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Stamp release commit
+        run: node scripts/stamp-release.js
       - name: Install deps
         working-directory: clients/desktop
         run: npm ci --omit=optional
@@ -118,6 +127,11 @@ jobs:
       RELEASE_VERSION: 1.1.0
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Stamp release commit
+        run: node scripts/stamp-release.js
       - uses: actions/download-artifact@v4
         with:
           name: yunshu-ssh-windows-portable

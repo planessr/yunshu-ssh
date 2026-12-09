@@ -37,7 +37,10 @@ ensure_base() {
     apt-get install -y nodejs
     have_node || die "Node 安装失败，请手动装 Node 22.5+ 后重试"
   fi
-  need_cmd rsync || { apt-get update -y; apt-get install -y rsync; }
+  if ! need_cmd rsync || ! need_cmd git; then
+    apt-get update -y
+    apt-get install -y rsync git
+  fi
   id -u yunshu >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin yunshu
 }
 
@@ -86,6 +89,24 @@ sync_files() {
   chown -R yunshu:yunshu "$APP_DIR"
 }
 
+stamp_version() {
+  local src="$1" sha=""
+  if command -v git >/dev/null 2>&1 && git -C "$src" rev-parse --short=7 HEAD >/dev/null 2>&1; then
+    sha="$(git -C "$src" rev-parse --short=7 HEAD 2>/dev/null || true)"
+  fi
+  if [[ -z "$sha" ]] && command -v git >/dev/null 2>&1; then
+    sha="$(git ls-remote "https://github.com/${REPO}.git" "refs/heads/${BRANCH}" 2>/dev/null | awk '{print substr($1,1,7)}' | head -1)"
+  fi
+  if [[ -z "$sha" ]]; then
+    sha="$(curl -fsSL --max-time 8 "https://api.github.com/repos/${REPO}/commits/${BRANCH}" 2>/dev/null \
+      | sed -n 's/^[[:space:]]*"sha"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' | head -1 | cut -c1-7)"
+  fi
+  if [[ -n "$sha" ]]; then
+    printf '{"commit":"%s"}\n' "$sha" > "$APP_DIR/public/version.json"
+    chown yunshu:yunshu "$APP_DIR/public/version.json" 2>/dev/null || true
+  fi
+}
+
 resolve_source() {
   local src
   src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -114,6 +135,7 @@ do_install() {
   src="$(resolve_source)"
   msg "部署到 $APP_DIR"
   sync_files "$src"
+  stamp_version "$src"
   install_deps
   write_unit
   systemctl restart "$SERVICE"
@@ -153,6 +175,7 @@ do_update() {
   fi
   msg "更新文件（保留 data）"
   sync_files "$src"
+  stamp_version "$src"
   install_deps
   write_unit
   systemctl restart "$SERVICE"

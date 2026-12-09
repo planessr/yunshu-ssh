@@ -11,6 +11,7 @@
   window.YUNSHU_CONFIG = {
     syncUrl: _x(_d),
     // 仅自建/调试时设为 true，才允许用户手动填服务地址
-    showServerField: false
+    showServerField: false,
+    release: 'dev'
   };
 })();

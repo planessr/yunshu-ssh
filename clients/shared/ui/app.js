@@ -10,6 +10,7 @@ const $ = (s) => document.querySelector(s);
 const KEY = 'yunshu.client.v1';
 /** 打包时写死官方同步地址，用户看不到也可不改 */
 const BUILTIN_SYNC_URL = String((window.YUNSHU_CONFIG || {}).syncUrl || '').replace(/\/+$/, '');
+const RELEASE_COMMIT = String((window.YUNSHU_CONFIG || {}).release || 'dev');
 const SHOW_SERVER_FIELD = !BUILTIN_SYNC_URL || !!(window.YUNSHU_CONFIG || {}).showServerField;
 const OFFICIAL_SERVER = !!BUILTIN_SYNC_URL && !SHOW_SERVER_FIELD;
 const OFFICIAL_HOST = BUILTIN_SYNC_URL.replace(/^https?:\/\//i, '').split('/')[0];
@@ -589,12 +590,11 @@ function updateExtra() {
 function renderAboutPage() {
   const body = $('#aboutBody');
   if (!body) return;
-  const v = native.appVersion || '1.1.0';
-  const b = native.build || 0;
+  const rel = RELEASE_COMMIT || 'dev';
   body.innerHTML = `
     <div class="about-brand">
       <span class="about-logo">云</span>
-      <span class="about-brand-text"><b>云枢</b><span>版本 v${esc(v)}${b ? ' · 构建 ' + esc(String(b)) : ''}</span></span>
+      <span class="about-brand-text"><b>云枢</b><span>${esc(rel)}</span></span>
     </div>
     <section class="settings-section">
       <div class="set-title">更新</div>

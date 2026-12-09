@@ -22,6 +22,15 @@
     codes: ['兑换码', '生成、作废与追踪套餐兑换码']
   };
 
+  async function loadRelease() {
+    try {
+      const res = await fetch('/version.json', { cache: 'no-store' });
+      const data = await res.json();
+      const el = $('#authVersion');
+      if (el) el.textContent = String(data.commit || 'dev');
+    } catch {}
+  }
+
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -158,6 +167,7 @@
     checkHealth();
   }
   async function boot() {
+    await loadRelease();
     try {
       const st = await api('/api/setup/status', { noAuth: true });
       if (st.needSetup) return showAuth('setup');
