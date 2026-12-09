@@ -2,7 +2,7 @@
   "name": "yunshu-ssh",
   "productName": "云枢 SSH",
   "version": "1.1.0",
-  "description": "云枢 SSH —— Windows 桌面 SSH 客户端（本地直连 + 多端同步）",
+  "description": "云枢 SSH —— Windows / macOS 桌面 SSH 客户端（本地直连 + 多端同步）",
   "main": "main.js",
   "author": "Yunshu",
   "license": "MIT",
@@ -10,7 +10,8 @@
     "start": "electron .",
     "pack:win": "npm run prepare-ui && electron-packager . YunshuSSH --platform=win32 --arch=x64 --out=dist --overwrite --ignore=dist --prune=true",
     "prepare-ui": "node scripts/prepare-ui.js",
-    "dist:win": "npm run prepare-ui && electron-builder --win nsis --x64"
+    "dist:win": "npm run prepare-ui && electron-builder --win nsis --x64",
+    "dist:mac": "npm run prepare-ui && electron-builder --mac"
   },
   "dependencies": {
     "ssh2": "^1.17.0"
@@ -66,6 +67,29 @@
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico"
     },
-    "npmRebuild": false
+    "npmRebuild": false,
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.icns",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "darkModeSupport": true,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "artifactName": "yunshu-ssh-${version}-mac-${arch}.${ext}"
+    }
   }
 }

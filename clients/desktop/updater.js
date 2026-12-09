@@ -70,6 +70,7 @@ async function check() {
   const manifest = found.manifest;
   const current = buildInfo();
   const remoteBuild = Number(manifest.build || 0);
+  const target = process.platform === 'darwin' ? (manifest.macos || {}) : (manifest.windows || {});
   return {
     available: remoteBuild > Number(current.build || 0),
     currentBuild: Number(current.build || 0),
@@ -78,7 +79,7 @@ async function check() {
     commit: manifest.commit || '',
     commitMessage: manifest.commitMessage || '',
     notes: manifest.notes || '',
-    size: manifest.windows && manifest.windows.size || 0,
+    size: target.size || 0,
     publishedAt: manifest.publishedAt || '',
     history: Array.isArray(manifest.history) ? manifest.history : []
   };
@@ -162,6 +163,17 @@ async function downloadAny(url, target, size, sha, preferred, onProgress) {
 async function install(onProgress) {
   const found = await fetchManifest();
   const manifest = found.manifest;
+  if (process.platform === 'darwin') {
+    const mac = manifest.macos || {};
+    if (!mac.url) throw new Error('更新清单缺少 macOS 安装包');
+    const file = path.join(app.getPath('temp'), `yunshu-ssh-${manifest.build || Date.now()}-mac-${mac.arch || 'universal'}.dmg`);
+    await downloadAny(mac.url, file, mac.size, mac.sha256, found.source, onProgress);
+    const child = spawn('open', [file], { detached: true, stdio: 'ignore' });
+    child.unref();
+    setTimeout(() => app.quit(), 600);
+    return { installing: true, manual: true };
+  }
+  if (process.platform !== 'win32') throw new Error('当前系统暂不支持自动安装更新');
   const win = manifest.windows || {};
   if (!win.url) throw new Error('更新清单缺少 Windows 安装包');
   const file = path.join(app.getPath('temp'), `yunshu-ssh-setup-${manifest.build || Date.now()}.exe`);

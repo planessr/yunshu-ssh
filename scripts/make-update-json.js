@@ -70,6 +70,7 @@ const manifest = {
   publishedAt: now,
   android: Object.assign({ versionCode: run }, info(`yunshu-ssh-${version}.apk`)),
   windows: Object.assign({ build: run }, info(`yunshu-ssh-setup-${version}.exe`)),
+  macos: Object.assign({ build: run, arch: 'universal' }, info(`yunshu-ssh-${version}-mac-universal.dmg`)),
 };
 
 fs.writeFileSync('update.json', JSON.stringify(manifest, null, 2) + '\n');

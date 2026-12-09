@@ -61,6 +61,18 @@ function emit(event) {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === 'darwin' ? [{
+      label: '云枢 SSH',
+      submenu: [
+        { role: 'about', label: '关于 云枢 SSH' },
+        { type: 'separator' },
+        { role: 'hide', label: '隐藏云枢 SSH' },
+        { role: 'hideOthers', label: '隐藏其他' },
+        { role: 'unhide', label: '显示全部' },
+        { type: 'separator' },
+        { role: 'quit', label: '退出云枢 SSH' }
+      ]
+    }] : []),
     {
       label: '编辑',
       submenu: [

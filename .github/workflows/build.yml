@@ -80,8 +80,36 @@ jobs:
           name: yunshu-ssh-android-signed
           path: clients/android/app/build/outputs/apk/release/app-release.apk
 
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install deps
+        working-directory: clients/desktop
+        run: npm ci --omit=optional
+      - name: Remove arch-specific SSH native binding
+        working-directory: clients/desktop
+        run: rm -rf node_modules/ssh2/lib/protocol/crypto/build node_modules/cpu-features
+      - name: Stamp macOS build number
+        working-directory: clients/desktop
+        run: node -e "const fs=require('fs');const p='build-info.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.build=Number(process.env.GITHUB_RUN_NUMBER||0);fs.writeFileSync(p,JSON.stringify(j));"
+      - name: Build macOS universal dmg and zip
+        working-directory: clients/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run dist:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yunshu-ssh-macos
+          path: |
+            clients/desktop/release/*.dmg
+            clients/desktop/release/*.zip
+
   release:
-    needs: [windows, android]
+    needs: [windows, android, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -102,6 +130,10 @@ jobs:
         with:
           name: yunshu-ssh-android-signed
           path: artifacts/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: yunshu-ssh-macos
+          path: artifacts/macos
       - name: Prepare release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,6 +143,8 @@ jobs:
           cp artifacts/portable/*.zip "out/yunshu-ssh-windows-${RELEASE_VERSION}.zip"
           cp artifacts/installer/*.exe "out/yunshu-ssh-setup-${RELEASE_VERSION}.exe"
           cp artifacts/android/app-release.apk "out/yunshu-ssh-${RELEASE_VERSION}.apk"
+          cp artifacts/macos/*.dmg "out/yunshu-ssh-${RELEASE_VERSION}-mac-universal.dmg"
+          cp artifacts/macos/*.zip "out/yunshu-ssh-${RELEASE_VERSION}-mac-universal.zip"
           cd server
           zip -qr "../out/yunshu-sync-server-${RELEASE_VERSION}.zip" . -x "node_modules/*" "data/*" "*.log"
           cd ..

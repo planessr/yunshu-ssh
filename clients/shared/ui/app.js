@@ -4,6 +4,7 @@
 
 const native = window.yunshu || null;
 const desktopShell = !!(native && native.platform === 'desktop');
+const isMacDesktop = desktopShell && native.os === 'darwin';
 const desktopNavMode = false;
 const $ = (s) => document.querySelector(s);
 const KEY = 'yunshu.client.v1';
@@ -1894,13 +1895,14 @@ async function connectHost(host, opts) {
     const key = String(e.key || '').toLowerCase();
     const desktop = native.platform === 'desktop';
     const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
+    const primary = isMacDesktop ? (e.metaKey && !e.altKey && !e.ctrlKey) : ctrl;
 
-    // 保留 Ctrl+Shift+C / Ctrl+Shift+V
-    if (ctrl && e.shiftKey && key === 'c') { e.preventDefault(); copyTermSelection(); return false; }
-    if (ctrl && e.shiftKey && key === 'v') { e.preventDefault(); pasteIntoTerm(); return false; }
+    // Windows：Ctrl+Shift+C / Ctrl+Shift+V
+    if (!isMacDesktop && ctrl && e.shiftKey && key === 'c') { e.preventDefault(); copyTermSelection(); return false; }
+    if (!isMacDesktop && ctrl && e.shiftKey && key === 'v') { e.preventDefault(); pasteIntoTerm(); return false; }
 
-    // Windows 习惯：Ctrl+C 有选中就复制；没有选中时放行，让终端发送中断信号
-    if (desktop && ctrl && !e.shiftKey) {
+    // Windows 用 Ctrl+C/V；macOS 用 ⌘C/⌘V。没有选中时放行，让终端发送中断信号
+    if (desktop && primary && !e.shiftKey) {
       if (key === 'c') {
         if (copyTermSelection()) { e.preventDefault(); return false; }
         return true;

@@ -11,6 +11,7 @@ const onEvent = (cb) => {
 
 contextBridge.exposeInMainWorld('yunshu', {
   platform: 'desktop',
+  os: process.platform,
   appVersion,
   capabilities: { sftp: true, downloads: true, persistent: true },
 
