@@ -2055,117 +2055,212 @@ async function connectHost(host, opts) {
     toast('已复制全部', 'ok');
   };
 
-  // 安卓长按不会像桌面鼠标那样自动产生选区；这里进入选字模式：
-  // 按住拖动按字符选择，松手复制；只点一下则复制触点所在整行。
-  let termSelecting = false, selectHint = null, selectTimer = 0;
-  let selectStart = null, selectEnd = null, selectMoved = false;
-  const selectScreen = () => wrap.querySelector('.xterm-screen');
+  // 安卓 WebView 里 xterm 自己的选区既不一定产生，也不一定画得出来。
+  // 选字模式改为独立覆盖层：拖动时自己画高亮，松手只保留选区，点「复制」才写剪贴板。
+  let termSelecting = false, termSelLayer = null, termSelPaint = null, termSelTouch = null;
+  let termSelPreview = null, termSelCount = null, termSelCopy = null;
+  let termSelAnchor = null, termSelFocus = null, termSelDragging = false;
+  const termSelScreen = () => wrap.querySelector('.xterm-screen');
+  const termRowEls = () => {
+    const screen = termSelScreen();
+    return screen ? [...screen.querySelectorAll('.xterm-rows > div')] : [];
+  };
+  const rowAtPoint = (y) => {
+    const rows = termRowEls();
+    if (!rows.length) return -1;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i].getBoundingClientRect();
+      if (y >= r.top && y < r.bottom) return i;
+    }
+    const first = rows[0].getBoundingClientRect();
+    const last = rows[rows.length - 1].getBoundingClientRect();
+    return y < first.top ? 0 : rows.length - 1;
+  };
+  const bufferLine = (row) => {
+    try { return term.buffer.active.getLine(row); } catch { return null; }
+  };
+  const bufferLineText = (row) => {
+    const line = bufferLine(row);
+    return line ? line.translateToString(true) : '';
+  };
   const cellAtPoint = (x, y) => {
-    const screen = selectScreen();
+    const screen = termSelScreen();
     if (!screen || !term.cols || !term.rows) return null;
     const r = screen.getBoundingClientRect();
     if (!r.width || !r.height) return null;
+    const row = rowAtPoint(y);
+    if (row < 0) return null;
     const col = Math.max(0, Math.min(term.cols - 1, Math.floor((x - r.left) / (r.width / term.cols))));
-    const row = Math.max(0, Math.min(term.rows - 1, Math.floor((y - r.top) / (r.height / term.rows))));
     return { col, row: term.buffer.active.viewportY + row };
   };
-  const bufferLineText = (row) => {
-    try { const line = term.buffer.active.getLine(row); return line ? line.translateToString(true) : ''; } catch { return ''; }
+  const normalizeRange = (a, b) => {
+    if (!a || !b) return null;
+    if (a.row > b.row || (a.row === b.row && a.col > b.col)) return { start: b, end: a };
+    return { start: a, end: b };
   };
-  const selectByPoints = (a, b) => {
-    if (!a || !b) return;
-    let s = a, e = b;
-    if (s.row > e.row || (s.row === e.row && s.col > e.col)) { const t = s; s = e; e = t; }
-    let len;
-    if (s.row === e.row) len = e.col - s.col + 1;
-    else {
-      const startText = bufferLineText(s.row);
-      const startCol = Math.min(s.col, Math.max(0, startText.length - 1));
-      len = Math.max(1, startText.length - startCol) + 1;
-      for (let r = s.row + 1; r < e.row; r++) len += bufferLineText(r).length + 1;
-      len += e.col + 1;
+  const selectionText = () => {
+    const range = normalizeRange(termSelAnchor, termSelFocus);
+    if (!range) return '';
+    const { start, end } = range;
+    let out = '';
+    for (let row = start.row; row <= end.row; row++) {
+      const line = bufferLine(row);
+      if (!line) { if (row < end.row) out += '\n'; continue; }
+      const maxCol = Math.max(0, line.length - 1);
+      const from = row === start.row ? Math.min(start.col, maxCol) : 0;
+      const to = row === end.row ? Math.min(end.col, maxCol) : maxCol;
+      if (to >= from) out += line.translateToString(true, from, to + 1);
+      if (row < end.row) {
+        const next = bufferLine(row + 1);
+        if (!(next && next.isWrapped)) out += '\n';
+      }
     }
-    term.select(s.col, s.row, Math.max(1, len));
+    return out.replace(/[ \t]+$/gm, '').replace(/\n+$/, '');
   };
-  const stopTermSelect = (clear = true) => {
+  const paintTermSelection = () => {
+    if (!termSelPaint) return;
+    termSelPaint.innerHTML = '';
+    const range = normalizeRange(termSelAnchor, termSelFocus);
+    const screen = termSelScreen();
+    if (!range || !screen || !term.cols || !term.rows) return;
+    const sr = screen.getBoundingClientRect();
+    const wr = wrap.getBoundingClientRect();
+    const rowEls = termRowEls();
+    const cellW = sr.width / term.cols;
+    const viewportY = term.buffer.active.viewportY;
+    const first = Math.max(range.start.row, viewportY);
+    const last = Math.min(range.end.row, viewportY + term.rows - 1);
+    for (let row = first; row <= last; row++) {
+      const rowEl = rowEls[row - viewportY];
+      if (!rowEl) continue;
+      const rowRect = rowEl.getBoundingClientRect();
+      const line = bufferLine(row);
+      const maxCol = line ? Math.max(0, line.length - 1) : term.cols - 1;
+      let from = row === range.start.row ? Math.min(range.start.col, maxCol) : 0;
+      let to = row === range.end.row ? Math.min(range.end.col, maxCol) : term.cols - 1;
+      if (row !== range.start.row) from = 0;
+      if (row !== range.end.row) to = maxCol;
+      if (to < from) continue;
+      const block = document.createElement('div');
+      block.className = 'term-select-block';
+      block.style.left = (sr.left - wr.left + from * cellW) + 'px';
+      block.style.top = (rowRect.top - wr.top) + 'px';
+      block.style.width = ((to - from + 1) * cellW) + 'px';
+      block.style.height = rowRect.height + 'px';
+      termSelPaint.appendChild(block);
+    }
+  };
+  const updateTermSelection = () => {
+    if (!termSelPreview || !termSelCount || !termSelCopy) return;
+    const text = selectionText();
+    paintTermSelection();
+    if (!text) {
+      termSelPreview.textContent = '按住屏幕拖动选择文字';
+      termSelCount.textContent = '也可以直接点一行复制整行';
+      termSelCopy.disabled = true;
+      return;
+    }
+    const oneLine = text.replace(/\s+/g, ' ').trim();
+    termSelPreview.textContent = oneLine.length > 56 ? oneLine.slice(0, 56) + '…' : oneLine;
+    termSelCount.textContent = '已选 ' + text.replace(/\n/g, '').length + ' 个字符';
+    termSelCopy.disabled = false;
+  };
+  const stopTermSelect = () => {
     termSelecting = false;
-    if (selectTimer) { clearTimeout(selectTimer); selectTimer = 0; }
-    if (selectHint) { selectHint.remove(); selectHint = null; }
-    selectStart = selectEnd = null;
-    selectMoved = false;
-    if (clear) { try { term.clearSelection(); } catch {} }
-  };
-  const copySelectedText = (hintText) => {
-    const sel = term.getSelection();
-    if (!sel) { stopTermSelect(true); toast('没有选中内容，重试时按住拖动一下', 'err'); return; }
-    native.clipboardWrite(sel);
-    stopTermSelect(false);
-    setTimeout(() => { try { term.clearSelection(); } catch {} }, 260);
-    toast(hintText || '已复制选中内容', 'ok');
+    if (termSelLayer) { termSelLayer.remove(); termSelLayer = null; }
+    termSelPaint = termSelTouch = termSelPreview = termSelCount = termSelCopy = null;
+    termSelAnchor = termSelFocus = null;
+    termSelDragging = false;
+    wrap.classList.remove('term-selecting');
+    try { term.clearSelection(); } catch {}
   };
   const beginTermSelect = () => {
-    if (termSelecting) stopTermSelect(true);
-    term.clearSelection();
+    if (termSelecting) stopTermSelect();
+    try { term.clearSelection(); } catch {}
     termSelecting = true;
+    wrap.classList.add('term-selecting');
     try { navigator.vibrate && navigator.vibrate(10); } catch {}
-    selectHint = document.createElement('button');
-    selectHint.type = 'button';
-    selectHint.className = 'term-select-cancel';
-    selectHint.title = '取消选字';
-    selectHint.setAttribute('aria-label', '取消选字');
-    selectHint.textContent = '×';
-    selectHint.addEventListener('click', (e) => {
-      e.preventDefault(); e.stopPropagation(); stopTermSelect(true);
+    const layer = document.createElement('div');
+    layer.className = 'term-select-layer';
+    layer.innerHTML = `
+      <div class="term-select-touch"></div>
+      <div class="term-select-paint"></div>
+      <div class="term-select-foot">
+        <div class="term-select-preview">按住屏幕拖动选择文字</div>
+        <div class="term-select-row">
+          <span class="term-select-count">也可以直接点一行复制整行</span>
+          <div class="term-select-btns">
+            <button type="button" class="term-select-cancel">取消</button>
+            <button type="button" class="term-select-copy" disabled>复制</button>
+          </div>
+        </div>
+      </div>`;
+    wrap.appendChild(layer);
+    termSelLayer = layer;
+    termSelTouch = layer.querySelector('.term-select-touch');
+    termSelPaint = layer.querySelector('.term-select-paint');
+    termSelPreview = layer.querySelector('.term-select-preview');
+    termSelCount = layer.querySelector('.term-select-count');
+    termSelCopy = layer.querySelector('.term-select-copy');
+    layer.querySelector('.term-select-cancel').addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation(); stopTermSelect();
     });
-    wrap.appendChild(selectHint);
-    toast('按住屏幕拖动选择，松手复制');
-    selectTimer = setTimeout(() => stopTermSelect(true), 12000);
-  };
-  if (native.platform !== 'desktop') {
-    const onSelectStart = (e) => {
-      if (!termSelecting || e.touches.length !== 1) return;
-      if (e.target.closest('.term-select-cancel')) return;
+    termSelCopy.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
-      if (selectTimer) { clearTimeout(selectTimer); selectTimer = 0; }
-      selectStart = selectEnd = cellAtPoint(e.touches[0].clientX, e.touches[0].clientY);
-      selectMoved = false;
-      if (selectStart) selectByPoints(selectStart, selectStart);
+      const text = selectionText();
+      if (!text) return toast('先拖动选择要复制的文字', 'err');
+      native.clipboardWrite(text);
+      try { navigator.vibrate && navigator.vibrate(14); } catch {}
+      termSelCount.textContent = '已复制 ' + text.replace(/\n/g, '').length + ' 个字符';
+      termSelCopy.textContent = '已复制';
+      setTimeout(() => { if (termSelCopy) termSelCopy.textContent = '复制'; }, 1200);
+    });
+    termSelTouch.addEventListener('contextmenu', (e) => {
+      e.preventDefault(); e.stopPropagation();
+    }, true);
+    const startAt = (x, y) => {
+      const p = cellAtPoint(x, y);
+      if (!p) return;
+      termSelAnchor = termSelFocus = p;
+      termSelDragging = false;
+      updateTermSelection();
     };
-    const onSelectMove = (e) => {
-      if (!termSelecting || e.touches.length !== 1) return;
-      if (e.target.closest('.term-select-cancel')) return;
+    termSelTouch.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
       e.preventDefault(); e.stopPropagation();
-      const point = cellAtPoint(e.touches[0].clientX, e.touches[0].clientY);
-      if (!point || !selectStart) return;
-      if (point.col !== selectStart.col || point.row !== selectStart.row) selectMoved = true;
-      selectEnd = point;
-      selectByPoints(selectStart, selectEnd);
-    };
-    const onSelectEnd = (e) => {
-      if (!termSelecting) return;
-      if (e.target.closest('.term-select-cancel')) return;
+      startAt(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    termSelTouch.addEventListener('touchmove', (e) => {
+      if (e.touches.length !== 1 || !termSelAnchor) return;
       e.preventDefault(); e.stopPropagation();
-      if (!selectMoved && selectStart) {
-        const text = bufferLineText(selectStart.row);
-        if (text) term.select(0, selectStart.row, text.length);
+      const p = cellAtPoint(e.touches[0].clientX, e.touches[0].clientY);
+      if (!p) return;
+      if (p.row !== termSelAnchor.row || p.col !== termSelAnchor.col) termSelDragging = true;
+      termSelFocus = p;
+      updateTermSelection();
+    }, { passive: false });
+    termSelTouch.addEventListener('touchend', (e) => {
+      if (!termSelAnchor) return;
+      e.preventDefault(); e.stopPropagation();
+      if (!termSelDragging) {
+        const text = bufferLineText(termSelAnchor.row);
+        if (text) {
+          termSelAnchor = { col: 0, row: termSelAnchor.row };
+          termSelFocus = { col: Math.max(0, text.length - 1), row: termSelAnchor.row };
+        }
       }
-      copySelectedText();
-    };
-    const onSelectCancel = (e) => {
-      if (!termSelecting) return;
+      termSelDragging = false;
+      updateTermSelection();
+    }, { passive: false });
+    termSelTouch.addEventListener('touchcancel', (e) => {
       e.preventDefault(); e.stopPropagation();
-      stopTermSelect(true);
-    };
-    wrap.addEventListener('touchstart', onSelectStart, { capture: true, passive: false });
-    wrap.addEventListener('touchmove', onSelectMove, { capture: true, passive: false });
-    wrap.addEventListener('touchend', onSelectEnd, { capture: true, passive: false });
-    wrap.addEventListener('touchcancel', onSelectCancel, { capture: true, passive: false });
-  }
+      termSelDragging = false;
+    }, { passive: false });
+  };
   const openTermMenu = (x, y) => {
-    const hasSel = !!term.getSelection();
     showTermActionMenu(x, y, [
       { label: '粘贴', run: () => { pasteIntoTerm(); term.focus(); } },
-      { label: hasSel ? '复制选中内容' : '选择复制', run: () => { if (!copySelectionWithToast()) beginTermSelect(); } },
+      { label: '选择复制', run: beginTermSelect },
       { label: '全部复制', run: copyAllTerm }
     ]);
   };
