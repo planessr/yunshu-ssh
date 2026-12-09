@@ -32,7 +32,7 @@
 ### Windows
 
 1. 解压 `yunshu-ssh-windows-1.0.0.zip`。
-2. 双击目录里的 `YunshuSSH.exe`，无需安装。
+2. 双击目录里的 `云枢.exe`，无需安装。
 3. 右上角 `＋` 新建主机，填地址、用户名、密码或私钥，保存后点击主机即可连接。
 
 ### macOS
@@ -68,7 +68,7 @@ npm start           # 默认 8022 端口，首次打开后台创建管理员
 cd clients/desktop
 npm ci
 npm start                 # 本机调试
-npm run pack:win          # 产出免安装版 dist/YunshuSSH-win32-x64
+npm run pack:win          # 产出免安装版 dist/云枢-win32-x64
 npm run dist:win          # 产出双击安装版 release/yunshu-ssh-setup-*.exe（NSIS）
 ```
 
