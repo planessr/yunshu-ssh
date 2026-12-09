@@ -1819,17 +1819,17 @@ function quickConnect() {
   openHostById(found.id);
 }
 
-function openHostById(hostId) {
+function openHostById(hostId, opts) {
   const host = state.hosts.find((h) => h.id === hostId);
   if (!host) return;
   const existing = [...tabs.values()].find((t) => t.hostId === hostId);
-  if (existing) { activateTab(existing.sid); return; }
-  connectHost(host);
+  if (existing && !(opts && opts.forceNew)) { activateTab(existing.sid); return; }
+  connectHost(host, opts);
 }
 
-async function connectHost(host) {
+async function connectHost(host, opts) {
   const sid = 't' + ++seq + '_' + Date.now().toString(36);
-  const tab = { sid, hostId: host.id, name: host.name || host.host, status: 'connecting', term: null, fit: null, wrap: null, buffer: '', cmd: '' };
+  const tab = { sid, hostId: host.id, name: (opts && opts.label) || host.name || host.host, status: 'connecting', term: null, fit: null, wrap: null, buffer: '', cmd: '' };
   tabs.set(sid, tab);
   openTabs.add(host.id);
 
@@ -2072,13 +2072,145 @@ function renderTabs() {
   };
 }
 
+let tabMenuEl = null;
+let tabMenuSid = null;
+let tabLongPressAt = 0;
+
+function closeTabMenu() {
+  if (!tabMenuEl) return;
+  tabMenuEl.remove();
+  tabMenuEl = null;
+  tabMenuSid = null;
+}
+
+function resetTabSession(sid) {
+  const tab = tabs.get(sid);
+  if (!tab) return;
+  const host = state.hosts.find((h) => h.id === tab.hostId);
+  const wasLocal = !!tab.local;
+  closeTab(sid, true);
+  if (wasLocal) connectLocal();
+  else if (host) connectHost(host);
+}
+
+function showTabMenu(sid, x, y, mode, anchor) {
+  const tab = tabs.get(sid);
+  if (!tab) return;
+  closeTabMenu();
+  tabMenuSid = sid;
+  const root = document.createElement('div');
+  const mobile = mode === 'mobile';
+  root.className = 'tab-menu' + (mobile ? ' mobile' : '');
+  root.innerHTML = `
+    <div class="tab-menu-head"><span>${esc(tab.name)}</span><em>${tab.status === 'connected' ? '已连接' : tab.status === 'connecting' ? '连接中' : '未连接'}</em></div>
+    ${tab.hostId ? `<button class="tab-menu-item" data-act="copy"><span class="tmi-icon">${TAB_COPY_ICON}</span><span><b>复制该会话</b><small>新标签打开同一主机</small></span></button>` : ''}
+    <button class="tab-menu-item" data-act="reset"><span class="tmi-icon">${TAB_RESET_ICON}</span><span><b>重置该会话</b><small>断开并重新连接</small></span></button>
+    ${mobile ? '<button class="tab-menu-cancel" data-act="cancel">取消</button>' : ''}`;
+  root.style.left = '0px';
+  root.style.top = '0px';
+  document.body.appendChild(root);
+  tabMenuEl = root;
+
+  const w = root.offsetWidth;
+  const h = root.offsetHeight;
+  if (mobile && anchor) {
+    const left = Math.min(Math.max(10, anchor.left), Math.max(10, window.innerWidth - w - 10));
+    const top = Math.max(10, anchor.top - h - 9);
+    root.style.left = left + 'px';
+    root.style.top = top + 'px';
+    root.style.transformOrigin = 'bottom center';
+  } else {
+    const left = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - w - 8));
+    const top = Math.min(Math.max(8, y + 4), Math.max(8, window.innerHeight - h - 8));
+    root.style.left = left + 'px';
+    root.style.top = top + 'px';
+  }
+
+  root.addEventListener('click', (e) => {
+    if (e.target === root) { closeTabMenu(); return; }
+    const item = e.target.closest('[data-act]');
+    if (!item) return;
+    const act = item.dataset.act;
+    const cur = tabs.get(tabMenuSid);
+    closeTabMenu();
+    if (act === 'cancel') return;
+    if (!cur) return;
+    if (act === 'copy') {
+      openHostById(cur.hostId, { forceNew: true, label: cur.name + ' · 副本' });
+    } else if (act === 'reset') {
+      resetTabSession(cur.sid);
+    }
+  }, true);
+  root.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+const TAB_COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2.4"/><path d="M5 15V6.5A1.5 1.5 0 0 1 6.5 5H15"/></svg>';
+const TAB_RESET_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.2 9.5A7.2 7.2 0 1 1 5 15"/><path d="M5 5.2v4.6h4.6"/></svg>';
+
+$('#tabs').addEventListener('contextmenu', (e) => {
+  const tab = e.target.closest('[data-tab]');
+  if (!tab || e.target.closest('[data-close]')) return;
+  e.preventDefault();
+  if (isMobile()) {
+    const t = activeTab();
+    const pill = document.querySelector('#termDock .td-host-pill');
+    if (t && pill) showTabMenu(t.sid, 0, 0, 'mobile', pill.getBoundingClientRect());
+  } else showTabMenu(tab.dataset.tab, e.clientX, e.clientY, 'menu');
+});
+
+let tabPressTimer = null;
+let tabPressX = 0;
+let tabPressY = 0;
+let tabPressSid = null;
+function clearTabPress() {
+  if (tabPressTimer) clearTimeout(tabPressTimer);
+  tabPressTimer = null;
+  tabPressSid = null;
+}
+$('#tabs').addEventListener('pointerdown', (e) => {
+  if (!isMobile() || e.button > 0) return;
+  const tab = e.target.closest('[data-tab]');
+  if (!tab || e.target.closest('[data-close]')) return;
+  clearTabPress();
+  tabPressX = e.clientX; tabPressY = e.clientY; tabPressSid = tab.dataset.tab;
+  tabPressTimer = setTimeout(() => {
+    tabPressTimer = null;
+    const sid = tabPressSid;
+    tabPressSid = null;
+    if (!sid || !tabs.get(sid)) return;
+    tabLongPressAt = Date.now();
+    const pill = document.querySelector('#termDock .td-host-pill');
+    if (!pill) return;
+    try { navigator.vibrate && navigator.vibrate(18); } catch {}
+    showTabMenu(sid, 0, 0, 'mobile', pill.getBoundingClientRect());
+  }, 460);
+});
+$('#tabs').addEventListener('pointermove', (e) => {
+  if (!tabPressTimer) return;
+  if (Math.abs(e.clientX - tabPressX) > 12 || Math.abs(e.clientY - tabPressY) > 12) clearTabPress();
+});
+$('#tabs').addEventListener('pointerup', clearTabPress);
+$('#tabs').addEventListener('pointercancel', clearTabPress);
+window.addEventListener('scroll', clearTabPress, true);
+
 $('#tabs').addEventListener('click', (e) => {
+  if (tabLongPressAt && Date.now() - tabLongPressAt < 700) {
+    tabLongPressAt = 0;
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   const close = e.target.closest('[data-close]');
   if (close) { e.stopPropagation(); closeTab(close.dataset.close); return; }
   const tab = e.target.closest('[data-tab]');
   if (tab) activateTab(tab.dataset.tab);
   if (e.target.id === 'btnMenu') toggleSidebar();
 });
+
+document.addEventListener('pointerdown', (e) => {
+  if (tabMenuEl && !tabMenuEl.contains(e.target)) closeTabMenu();
+}, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTabMenu(); });
 
 /* ------------------------------ 事件订阅 ------------------------------ */
 native.onEvent((ev) => {
@@ -3561,7 +3693,7 @@ $('#termDock').addEventListener('click', async (e) => {
     if (window.YunshuBack) window.YunshuBack();
     return;
   }
-  if (e.target.closest('#termAdd')) { hostModal(null); return; }
+  if (e.target.closest('#termAdd')) { newConnectionModal(); return; }
   if (e.target.closest('#termFiles')) { if (termKbOpen) toggleTermKeyboard(); togglePanel('files'); return; }
   if (e.target.closest('#termKbExpand')) { toggleTermKeyboard(true); return; }
   if (e.target.closest('#termKbToggle')) { toggleTermKeyboard(); return; }
@@ -3571,6 +3703,49 @@ $('#termDock').addEventListener('click', async (e) => {
     closeTab(t.sid);
     return;
   }
+});
+
+/* 安卓终端会话胶囊：长按向上弹出会话菜单 */
+let dockPressTimer = null;
+let dockPressX = 0;
+let dockPressY = 0;
+let dockPressTab = null;
+function clearDockPress() {
+  if (dockPressTimer) clearTimeout(dockPressTimer);
+  dockPressTimer = null;
+  dockPressTab = null;
+}
+$('#termDock').addEventListener('pointerdown', (e) => {
+  if (!isMobile() || e.button > 0) return;
+  const pill = e.target.closest('.td-host-pill');
+  if (!pill || e.target.closest('#termHostClose')) return;
+  const tab = activeTab();
+  if (!tab) return;
+  clearDockPress();
+  dockPressX = e.clientX; dockPressY = e.clientY; dockPressTab = tab;
+  dockPressTimer = setTimeout(() => {
+    dockPressTimer = null;
+    const target = dockPressTab;
+    dockPressTab = null;
+    if (!target || !tabs.get(target.sid)) return;
+    tabLongPressAt = Date.now();
+    try { navigator.vibrate && navigator.vibrate(18); } catch {}
+    showTabMenu(target.sid, 0, 0, 'mobile', pill.getBoundingClientRect());
+  }, 460);
+});
+$('#termDock').addEventListener('pointermove', (e) => {
+  if (!dockPressTimer) return;
+  if (Math.abs(e.clientX - dockPressX) > 12 || Math.abs(e.clientY - dockPressY) > 12) clearDockPress();
+});
+$('#termDock').addEventListener('pointerup', clearDockPress);
+$('#termDock').addEventListener('pointercancel', clearDockPress);
+$('#termDock').addEventListener('contextmenu', (e) => {
+  const pill = e.target.closest('.td-host-pill');
+  if (!pill || e.target.closest('#termHostClose')) return;
+  e.preventDefault();
+  if (!isMobile()) return;
+  const tab = activeTab();
+  if (tab) showTabMenu(tab.sid, 0, 0, 'mobile', pill.getBoundingClientRect());
 });
 
 window.addEventListener('resize', () => {
