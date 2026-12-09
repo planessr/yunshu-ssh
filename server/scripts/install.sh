@@ -8,6 +8,7 @@ PORT="${PORT:-8022}"
 SERVICE="yunshu-ssh"
 REPO="planessr/yunshu-ssh"
 BRANCH="main"
+RELEASE_TAG="${RELEASE_TAG:-v1.1.0}"
 
 msg()  { printf "\033[32m==>\033[0m %s\n" "$*" >&2; }
 warn() { printf "\033[33m[!]\033[0m %s\n" "$*" >&2; }
@@ -90,8 +91,16 @@ sync_files() {
 }
 
 stamp_version() {
-  local src="$1" sha=""
-  if command -v git >/dev/null 2>&1 && git -C "$src" rev-parse --short=7 HEAD >/dev/null 2>&1; then
+  local src="$1" sha="" current=""
+  if [[ -f "$APP_DIR/public/version.json" ]]; then
+    current="$(sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{7\}\)".*/\1/p' "$APP_DIR/public/version.json" 2>/dev/null | head -1)"
+  fi
+  sha="$(curl -fsSL --max-time 8 "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/update.json" 2>/dev/null \
+    | grep -o '"commit"[[:space:]]*:[[:space:]]*"[0-9a-f]\{7\}"' | head -1 | grep -o '[0-9a-f]\{7\}' || true)"
+  if [[ -z "$sha" && -n "$current" && "$current" != "dev" ]]; then
+    sha="$current"
+  fi
+  if [[ -z "$sha" ]] && command -v git >/dev/null 2>&1 && git -C "$src" rev-parse --short=7 HEAD >/dev/null 2>&1; then
     sha="$(git -C "$src" rev-parse --short=7 HEAD 2>/dev/null || true)"
   fi
   if [[ -z "$sha" ]] && command -v git >/dev/null 2>&1; then
