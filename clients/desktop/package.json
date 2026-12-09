@@ -1,14 +1,14 @@
 {
   "name": "yunshu-ssh",
-  "productName": "云枢 SSH",
+  "productName": "云枢",
   "version": "1.1.0",
-  "description": "云枢 SSH —— Windows / macOS 桌面 SSH 客户端（本地直连 + 多端同步）",
+  "description": "云枢 —— Windows / macOS 桌面 SSH 客户端（本地直连 + 多端同步）",
   "main": "main.js",
   "author": "Yunshu",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "pack:win": "npm run prepare-ui && electron-packager . YunshuSSH --platform=win32 --arch=x64 --out=dist --overwrite --ignore=dist --prune=true",
+    "pack:win": "npm run prepare-ui && electron-packager . 云枢 --platform=win32 --arch=x64 --out=dist --overwrite --ignore=dist --prune=true",
     "prepare-ui": "node scripts/prepare-ui.js",
     "dist:win": "npm run prepare-ui && electron-builder --win nsis --x64",
     "dist:mac": "npm run prepare-ui && electron-builder --mac"
@@ -23,7 +23,7 @@
   },
   "build": {
     "appId": "com.yunshu.ssh",
-    "productName": "云枢 SSH",
+    "productName": "云枢",
     "copyright": "Copyright © 2026 Yunshu",
     "directories": {
       "output": "release",
@@ -60,7 +60,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "云枢 SSH",
+      "shortcutName": "云枢",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "installerIcon": "build/icon.ico",

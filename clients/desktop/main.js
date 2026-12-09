@@ -11,6 +11,22 @@ const updater = require('./updater');
 const VERSION = require('./package.json').version;
 let win = null;
 
+// 应用显示名从“云枢 SSH”改为“云枢”后，迁移旧版本本地数据，避免主机、密钥和设置丢失
+function prepareUserData() {
+  try {
+    const base = app.getPath('appData');
+    const oldDir = path.join(base, '云枢 SSH');
+    const newDir = path.join(base, '云枢');
+    if (fs.existsSync(oldDir) && !fs.existsSync(newDir)) {
+      try { fs.renameSync(oldDir, newDir); }
+      catch { try { fs.cpSync(oldDir, newDir, { recursive: true }); } catch {} }
+    }
+    if (fs.existsSync(newDir)) app.setPath('userData', newDir);
+    else if (fs.existsSync(oldDir)) app.setPath('userData', oldDir);
+  } catch {}
+}
+prepareUserData();
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -18,7 +34,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 560,
     backgroundColor: '#070a0e',
-    title: '云枢 SSH',
+    title: '云枢',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -62,15 +78,15 @@ function emit(event) {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{
-      label: '云枢 SSH',
+      label: '云枢',
       submenu: [
-        { role: 'about', label: '关于 云枢 SSH' },
+        { role: 'about', label: '关于云枢' },
         { type: 'separator' },
-        { role: 'hide', label: '隐藏云枢 SSH' },
+        { role: 'hide', label: '隐藏云枢' },
         { role: 'hideOthers', label: '隐藏其他' },
         { role: 'unhide', label: '显示全部' },
         { type: 'separator' },
-        { role: 'quit', label: '退出云枢 SSH' }
+        { role: 'quit', label: '退出云枢' }
       ]
     }] : []),
     {

@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          Compress-Archive -Path dist/YunshuSSH-win32-x64 -DestinationPath "dist/yunshu-ssh-windows-$v.zip" -Force
+          Compress-Archive -Path dist/云枢-win32-x64 -DestinationPath "dist/yunshu-ssh-windows-$v.zip" -Force
       - name: Build Windows installer
         working-directory: clients/desktop
         run: npm run dist:win

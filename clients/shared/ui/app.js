@@ -1,4 +1,4 @@
-/* 云枢 SSH 客户端 —— Windows(Electron) / Android(Capacitor) 共用界面层 */
+/* 云枢客户端 —— Windows(Electron) / Android(Capacitor) 共用界面层 */
 (() => {
 'use strict';
 
@@ -45,7 +45,7 @@ function serverLabel(url) {
 
 if (!native) {
   document.body.innerHTML = '<div style="height:100%;display:grid;place-items:center;color:#7d8b99;font:14px sans-serif;text-align:center;line-height:2">' +
-    '这是云枢 SSH 客户端界面。<br>请使用 Windows 客户端或安卓 App 打开。</div>';
+    '这是云枢客户端界面。<br>请使用 Windows 客户端或安卓 App 打开。</div>';
   return;
 }
 if (desktopShell) document.body.classList.add('desktop-shell');
@@ -556,7 +556,7 @@ function renderAboutPage() {
   body.innerHTML = `
     <div class="about-brand">
       <span class="about-logo">云</span>
-      <span class="about-brand-text"><b>云枢 SSH</b><span>版本 v${esc(v)}${b ? ' · 构建 ' + esc(String(b)) : ''}</span></span>
+      <span class="about-brand-text"><b>云枢</b><span>版本 v${esc(v)}${b ? ' · 构建 ' + esc(String(b)) : ''}</span></span>
     </div>
     <section class="settings-section">
       <div class="set-title">更新</div>
@@ -661,7 +661,7 @@ function showUpdateModal(info) {
 function showUpdateProgress() {
   if (updateState.modalOpen) { syncUpdateProgress(); return; }
   updateState.modalOpen = true;
-  openModal(`<h2>正在更新云枢 SSH</h2>
+  openModal(`<h2>正在更新云枢</h2>
     <div class="sub" id="upStage">正在连接更新服务器…</div>
     <div class="update-progress"><i id="upBar"></i></div>
     <div class="update-pct" id="upPct">0%</div>
@@ -2648,7 +2648,7 @@ function settingsModal() {
     <div class="field"><label>数据</label>
       <div class="seg"><button id="btnExport">导出备份</button><button id="btnImport">导入备份</button><button id="btnWipe" class="danger">清空本地</button></div>
     </div>
-    <div class="sub" style="margin:14px 0 0">云枢 SSH ${esc(native.appVersion || '')} · ${esc(native.platform)} · 同步状态：${cfg.lastSyncAt ? esc(fmtTime(cfg.lastSyncAt)) : '从未同步'}</div>
+    <div class="sub" style="margin:14px 0 0">云枢 ${esc(native.appVersion || '')} · ${esc(native.platform)} · 同步状态：${cfg.lastSyncAt ? esc(fmtTime(cfg.lastSyncAt)) : '从未同步'}</div>
     <div class="modal-actions"><button class="primary" id="mClose">完成</button></div>`, (close) => {
     $('#mClose').onclick = close;
     $('#fsSeg').onclick = (e) => {
@@ -3227,7 +3227,7 @@ $('#meFeedback').onclick = () => toast('反馈入口还在接入中');
 $('#meAbout').onclick = () => {
   if (desktopShell) openDesktopPage('about');
   else if (isMobile() || desktopNavMode) showMobilePage('about');
-  else toast('云枢 SSH v' + (native.appVersion || '1.1.0'));
+  else toast('云枢 v' + (native.appVersion || '1.1.0'));
 };
 $('#btnSettingsBack').onclick = () => { if (desktopShell) closeDesktopPage(); else showMobilePage('me'); };
 $('#btnAboutBack').onclick = () => { if (desktopShell) closeDesktopPage(); else showMobilePage('me'); };
