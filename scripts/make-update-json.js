@@ -28,7 +28,7 @@ if (!commit || !commitMessage) {
     console.warn('读取当前提交信息失败：', e.message);
   }
 }
-const notes = commitMessage || (process.env.NOTES || '').trim();
+const notes = ((process.env.NOTES || '').trim() || commitMessage).replace(/^##\s*更新内容\s*\n+/, '').trim();
 let history = [];
 try {
   const oldPath = process.env.OLD_MANIFEST || '';
