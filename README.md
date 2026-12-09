@@ -1,6 +1,6 @@
 # 云枢 SSH
 
-跨平台 SSH 客户端：**Windows 桌面端 + 安卓手机端**，本地直连服务器，自建同步服务负责多端同步主机、密钥、命令历史和传输记录。
+跨平台 SSH 客户端：**Windows / macOS 桌面端 + 安卓手机端**，本地直连服务器，自建同步服务负责多端同步主机、密钥、命令历史和传输记录。
 
 > 不是网页。网页版只保留为同步/管理后端，客户端是独立的桌面程序和安卓 App。
 
@@ -10,7 +10,7 @@
 
 | 目录 | 说明 |
 | --- | --- |
-| `clients/desktop` | Windows 客户端（Electron + ssh2），本地直连 SSH / SFTP，可打包免安装版和双击安装版 |
+| `clients/desktop` | Windows / macOS 客户端（Electron + ssh2），共用同一套桌面界面，本地直连 SSH / SFTP |
 | `clients/android` | 安卓 App（原生 WebView 外壳 + JSch 原生 SSH 桥），可打包成 APK |
 | `clients/shared/ui` | 两个客户端共用的一套界面（xterm.js 终端 + 主机/文件/历史面板） |
 | `server` | 同步与账号管理后端（Node + Express + SQLite）；网页只给管理员用，不提供终端/SFTP |
@@ -19,12 +19,12 @@
 
 - **终端**：xterm.js 全功能终端，支持 256 色、复制粘贴、窗口自适应；桌面端与安卓端均为**设备本地直连**，不经过中继服务器。
 - **主机管理**：分组、搜索、密码/私钥认证、连接测试、一键复制配置。
-- **SFTP**：列目录、在线编辑、新建目录、重命名、删除、分块上传、下载（Windows 存到“下载”目录，安卓存到系统“下载”）。
+- **SFTP**：列目录、在线编辑、新建目录、重命名、删除、分块上传、下载（Windows / macOS 存到“下载”目录，安卓存到系统“下载”）。
 - **持久会话**：勾选 tmux 后，断线或换设备可接管同一会话画面（服务器需安装 tmux，没有则自动退回普通 shell）。
 - **命令与传输记录**：自动记录执行过的命令和每次上传/下载，可一键回放命令。
 - **快捷指令包**：侧栏按「主机 / 快捷指令」分类，把常用命令按场景打包；连上 SSH 后点一条指令，直接在终端里执行并回车。
 - **多用户 / 商业化**：邀请码注册，管理员后台管理用户、设备与套餐；套餐和兑换码可在后台动态配置，客户端用兑换码开通或续期。
-- **多端同步**：登录自建同步账号后，主机、凭据、命令历史、传输记录在 Windows 与安卓之间双向同步（冲突按修改时间取新）。
+- **多端同步**：登录自建同步账号后，主机、凭据、命令历史、传输记录在 Windows / macOS 与安卓之间双向同步（冲突按修改时间取新）。
 - **数据自主**：不依赖任何第三方云；同步服务可以跑在自己的 NAS、云主机或树莓派上。
 
 ## 快速开始
@@ -34,6 +34,13 @@
 1. 解压 `yunshu-ssh-windows-1.0.0.zip`。
 2. 双击目录里的 `YunshuSSH.exe`，无需安装。
 3. 右上角 `＋` 新建主机，填地址、用户名、密码或私钥，保存后点击主机即可连接。
+
+### macOS
+
+1. 打开 `yunshu-ssh-1.1.0-mac-universal.dmg`，把“云枢 SSH”拖进“应用程序”。
+2. 首次打开若提示“无法验证开发者”，在“应用程序”里右键“云枢 SSH”→选择“打开”，再确认一次即可。
+3. 若提示“应用已损坏”，执行 `xattr -cr "/Applications/云枢 SSH.app"` 后再打开。
+4. 界面、终端、SFTP、同步、快捷指令与 Windows 版一致；终端复制粘贴使用 `⌘C / ⌘V`。
 
 ### 安卓
 
@@ -67,6 +74,19 @@ npm run dist:win          # 产出双击安装版 release/yunshu-ssh-setup-*.exe
 
 在 Linux/macOS 上交叉打包 Windows 版不需要 Wine；如需自定义图标与 exe 版本信息，请在 Windows 上执行打包。
 
+### macOS 客户端
+
+必须在 macOS 上打包（`dmg` 需要 Apple 工具，不能在 Linux 交叉生成）。当前为通用包，Intel 与 Apple 芯片都能运行：
+
+```bash
+cd clients/desktop
+npm ci --omit=optional
+rm -rf node_modules/ssh2/lib/protocol/crypto/build node_modules/cpu-features
+npm run dist:mac          # 产出 release/yunshu-ssh-*-mac-universal.dmg 和 .zip
+```
+
+未配置 Developer ID 证书时使用 ad-hoc 签名，首次打开需要右键“打开”或在系统设置里放行。正式分发建议配置 Apple Developer ID 并做公证。
+
 ### 安卓 App
 
 需要 JDK 17 + Android SDK 34（minSdk 26，即 Android 8.0+）：
@@ -87,10 +107,10 @@ $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks keys/yunshu-release.jks --o
 ## 架构
 
 ```
-Windows/Android 客户端
+Windows / macOS / Android 客户端
   ├─ 界面层（shared/ui，纯前端 + xterm.js）
   ├─ SSH 适配层
-  │    ├─ Windows：Electron 主进程里的 ssh2（真实 TCP 直连）
+  │    ├─ Windows / macOS：Electron 主进程里的 ssh2（真实 TCP 直连）
   │    └─ Android：Java + JSch（WebView 通过 addJavascriptInterface 调用）
   └─ 本地存储（主机/凭据/历史，localStorage，仅本机可见）
             │
