@@ -16,24 +16,36 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /** 自动更新：读取固定 Release 里的 update.json，下载并校验 APK 后交给系统安装器。 */
 public class AppUpdater {
-    private static final String RELEASE_API =
-            "https://api.github.com/repos/planessr/yunshu-ssh/releases/tags/v1.1.0";
+    private static final String UPDATE_MANIFEST =
+            "https://github.com/planessr/yunshu-ssh/releases/download/v1.1.0/update.json";
     /**
-     * GitHub 在国内经常连不上，检查更新按顺序走加速线路，最后再回退直连。
-     * 加速站的用法就是在原始 GitHub 地址前面拼一段代理域名。
+     * GitHub 在国内经常连不上。这里不再走 GitHub API（容易被限流），
+     * 直接取固定 Release 的 update.json；多条加速线路同时赛跑，谁先成功用谁。
      */
     private static final String[] UPDATE_SOURCES = {
             "https://gh-proxy.org/",
+            "https://ghfast.top/",
             "https://gh-proxy.com/",
             ""
     };
     private static final String USER_AGENT = "YunshuSSH-Android/1.1.0";
+    private static final int MANIFEST_RACE_MS = 22000;
+    private static volatile Manifest cachedManifest;
+    private static volatile long cachedAt;
 
     public interface Progress { void on(JSONObject event); }
 
@@ -90,7 +102,7 @@ public class AppUpdater {
         File dir = new File(context.getCacheDir(), "updates");
         if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建更新缓存目录");
         File apk = new File(dir, "yunshu-ssh-update.apk");
-        download(withSource(found.source, url), apk, total, sha);
+        downloadWithFallback(url, apk, total, sha, found.source);
         launchInstaller(apk);
         JSONObject out = new JSONObject();
         out.put("installing", true);
@@ -104,37 +116,53 @@ public class AppUpdater {
     }
 
     private Manifest fetchManifest() throws Exception {
-        Exception last = null;
+        long now = System.currentTimeMillis();
+        if (cachedManifest != null && now - cachedAt < 120000) return cachedManifest;
+
+        ExecutorService pool = Executors.newFixedThreadPool(UPDATE_SOURCES.length, (r) -> {
+            Thread t = new Thread(r, "update-check");
+            t.setDaemon(true);
+            return t;
+        });
+        CompletionService<Manifest> queue = new ExecutorCompletionService<>(pool);
         for (String source : UPDATE_SOURCES) {
-            try {
-                JSONObject release = new JSONObject(getText(withSource(source, RELEASE_API),
-                        "application/vnd.github+json"));
-                JSONArray assets = release.optJSONArray("assets");
-                String url = "";
-                if (assets != null) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject asset = assets.optJSONObject(i);
-                        if (asset != null && "update.json".equals(asset.optString("name"))) {
-                            url = asset.optString("browser_download_url", "");
-                            String stamp = asset.optString("updated_at", "");
-                            if (!stamp.isEmpty()) url += "?t=" + URLEncoder.encode(stamp, "UTF-8");
-                            break;
-                        }
-                    }
-                }
-                if (url.isEmpty()) throw new Exception("Release 里没有 update.json，暂时无法检查更新");
-                JSONObject manifest = new JSONObject(getText(withSource(source, url), "application/json"));
-                if (!manifest.has("android") && !manifest.has("windows")) {
-                    throw new Exception("更新清单格式不正确");
-                }
-                return new Manifest(manifest, source);
-            } catch (Exception e) {
-                last = e;
-            }
+            queue.submit(() -> fetchFrom(source));
         }
-        String reason = last == null ? "" : last.getMessage();
-        if (last != null && reason != null && reason.contains("update.json")) throw last;
-        throw new Exception("连不上更新服务器，已自动尝试加速线路，请检查网络后重试");
+        Exception last = null;
+        long deadline = now + MANIFEST_RACE_MS;
+        try {
+            for (int i = 0; i < UPDATE_SOURCES.length; i++) {
+                long remain = deadline - System.currentTimeMillis();
+                if (remain <= 0) break;
+                Future<Manifest> done = queue.poll(remain, TimeUnit.MILLISECONDS);
+                if (done == null) break;
+                try {
+                    Manifest found = done.get();
+                    cachedManifest = found;
+                    cachedAt = System.currentTimeMillis();
+                    return found;
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause();
+                    if (cause instanceof Exception) last = (Exception) cause;
+                    else last = new Exception(cause == null ? "更新线路失败" : cause.getMessage());
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        String reason = last == null ? "" : String.valueOf(last.getMessage());
+        throw new Exception("连不上更新服务器，已同时尝试多条加速线路" +
+                (reason.isEmpty() ? "，请检查网络后重试" : "（" + reason + "）"));
+    }
+
+    private Manifest fetchFrom(String source) throws Exception {
+        String url = withSource(source, UPDATE_MANIFEST);
+        url += (url.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+        JSONObject manifest = new JSONObject(getText(url, "application/json", 6000, 12000));
+        if (!manifest.has("android") && !manifest.has("windows")) {
+            throw new Exception("更新清单格式不正确");
+        }
+        return new Manifest(manifest, source);
     }
 
     private static String withSource(String source, String url) {
@@ -143,8 +171,29 @@ public class AppUpdater {
         return source + url;
     }
 
-    private String getText(String url, String accept) throws Exception {
-        HttpURLConnection conn = open(url);
+    private void downloadWithFallback(String url, File target, long total, String sha, String preferred) throws Exception {
+        List<String> order = new ArrayList<>();
+        if (preferred != null) order.add(preferred);
+        for (String source : UPDATE_SOURCES) {
+            if (!order.contains(source)) order.add(source);
+        }
+        Exception last = null;
+        for (String source : order) {
+            try {
+                download(withSource(source, url), target, total, sha);
+                return;
+            } catch (Exception e) {
+                last = e;
+                File part = new File(target.getPath() + ".part");
+                if (part.exists()) part.delete();
+            }
+        }
+        throw new Exception("安装包下载失败，已尝试多条线路" +
+                (last == null || last.getMessage() == null ? "" : "（" + last.getMessage() + "）"));
+    }
+
+    private String getText(String url, String accept, int connectMs, int readMs) throws Exception {
+        HttpURLConnection conn = open(url, connectMs, readMs);
         conn.setRequestProperty("Accept", accept);
         try {
             int code = conn.getResponseCode();
@@ -152,7 +201,7 @@ public class AppUpdater {
                 String location = conn.getHeaderField("Location");
                 if (location == null || location.isEmpty()) throw new Exception("更新地址跳转失败");
                 conn.disconnect();
-                return getText(location, accept);
+                return getText(location, accept, connectMs, readMs);
             }
             if (code != 200) throw new Exception("检查更新失败 HTTP " + code);
             return new String(readAll(conn.getInputStream()), StandardCharsets.UTF_8);
@@ -162,7 +211,7 @@ public class AppUpdater {
     }
 
     private void download(String url, File target, long total, String expectedSha) throws Exception {
-        HttpURLConnection conn = open(url);
+        HttpURLConnection conn = open(url, 6000, 30000);
         File temp = new File(target.getPath() + ".part");
         try {
             int code = conn.getResponseCode();
@@ -220,12 +269,13 @@ public class AppUpdater {
         context.startActivity(intent);
     }
 
-    private HttpURLConnection open(String url) throws Exception {
+    private HttpURLConnection open(String url, int connectMs, int readMs) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setInstanceFollowRedirects(true);
-        conn.setConnectTimeout(7000);
-        conn.setReadTimeout(45000);
+        conn.setConnectTimeout(connectMs);
+        conn.setReadTimeout(readMs);
         conn.setRequestProperty("User-Agent", USER_AGENT);
+        conn.setRequestProperty("Cache-Control", "no-cache");
         return conn;
     }
 

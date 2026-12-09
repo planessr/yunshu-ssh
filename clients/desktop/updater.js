@@ -3,10 +3,16 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { once } = require('events');
 
-const RELEASE_API = 'https://api.github.com/repos/planessr/yunshu-ssh/releases/tags/v1.1.0';
-// GitHub 国内经常连不上：按顺序走加速线路，最后再回退直连。加速站就是在原地址前拼域名。
-const UPDATE_SOURCES = ['https://gh-proxy.org/', 'https://gh-proxy.com/', ''];
+const MANIFEST_URL = 'https://github.com/planessr/yunshu-ssh/releases/download/v1.1.0/update.json';
+// GitHub API 容易被加速站限流，这里直接读固定 Release 的 update.json；多条线路同时抢，谁先通用谁。
+const UPDATE_SOURCES = ['https://gh-proxy.org/', 'https://ghfast.top/', 'https://gh-proxy.com/', ''];
+const MANIFEST_TIMEOUT = 12000;
+const DOWNLOAD_IDLE_TIMEOUT = 30000;
+
+let cachedFound = null;
+let cachedAt = 0;
 
 function buildInfo() {
   try {
@@ -21,37 +27,42 @@ function withSource(source, url) {
   return source + url;
 }
 
-async function getJson(url, accept) {
+function stamp(url) {
+  return url + (url.includes('?') ? '&' : '?') + 't=' + Date.now();
+}
+
+async function getJson(url, accept, timeout = MANIFEST_TIMEOUT) {
   const res = await fetch(url, {
     headers: {
       'User-Agent': 'YunshuSSH-Windows/1.1.0',
-      Accept: accept || 'application/json'
+      Accept: accept || 'application/json',
+      'Cache-Control': 'no-cache'
     },
-    signal: AbortSignal.timeout(9000)
+    signal: AbortSignal.timeout(timeout)
   });
   if (!res.ok) throw new Error('检查更新失败 HTTP ' + res.status);
   return res.json();
 }
 
+async function fetchFrom(source) {
+  const manifest = await getJson(stamp(withSource(source, MANIFEST_URL)), 'application/json');
+  if (!manifest || (!manifest.android && !manifest.windows)) throw new Error('更新清单格式不正确');
+  return { manifest, source };
+}
+
 async function fetchManifest() {
-  let lastError = null;
-  for (const source of UPDATE_SOURCES) {
-    try {
-      const release = await getJson(withSource(source, RELEASE_API), 'application/vnd.github+json');
-      const assets = (release && release.assets) || [];
-      const asset = assets.find((a) => a.name === 'update.json');
-      if (!asset || !asset.browser_download_url) throw new Error('Release 里没有 update.json，暂时无法检查更新');
-      let url = asset.browser_download_url;
-      if (asset.updated_at) url += '?t=' + encodeURIComponent(asset.updated_at);
-      const manifest = await getJson(withSource(source, url));
-      if (!manifest || (!manifest.android && !manifest.windows)) throw new Error('更新清单格式不正确');
-      return { manifest, source };
-    } catch (error) {
-      lastError = error;
-    }
+  if (cachedFound && Date.now() - cachedAt < 120000) return cachedFound;
+  const jobs = UPDATE_SOURCES.map((source) => fetchFrom(source));
+  try {
+    const found = await Promise.any(jobs);
+    cachedFound = found;
+    cachedAt = Date.now();
+    return found;
+  } catch (e) {
+    const errors = (e && e.errors) || [];
+    const reason = errors.map((x) => x && x.message).filter(Boolean).sort((a, b) => a.length - b.length)[0] || '';
+    throw new Error('连不上更新服务器，已同时尝试多条加速线路' + (reason ? `（${reason}）` : '，请检查网络后重试'));
   }
-  if (lastError && /update\.json/.test(lastError.message || '')) throw lastError;
-  throw new Error('连不上更新服务器，已自动尝试加速线路，请检查网络后重试');
 }
 
 async function check() {
@@ -74,22 +85,34 @@ async function check() {
 }
 
 async function download(url, target, expectedSize, expectedSha, onProgress) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'YunshuSSH-Windows/1.1.0' } });
-  if (!res.ok) throw new Error('下载安装包失败 HTTP ' + res.status);
-  const total = Number(res.headers.get('content-length')) || expectedSize || 0;
-  const hash = crypto.createHash('sha256');
+  const controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(new Error('连接更新线路超时')), 15000);
+  const touch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(new Error('下载更新包超时')), DOWNLOAD_IDLE_TIMEOUT);
+  };
+  let out = null;
   const temp = target + '.part';
-  const out = fs.createWriteStream(temp);
-  let done = 0;
-  let lastPct = -1;
-  const reader = res.body.getReader();
   try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'YunshuSSH-Windows/1.1.0' },
+      signal: controller.signal
+    });
+    if (!res.ok) throw new Error('下载安装包失败 HTTP ' + res.status);
+    touch();
+    const total = Number(res.headers.get('content-length')) || expectedSize || 0;
+    const hash = crypto.createHash('sha256');
+    out = fs.createWriteStream(temp);
+    let done = 0;
+    let lastPct = -1;
+    const reader = res.body.getReader();
     while (true) {
       const { done: finished, value } = await reader.read();
       if (finished) break;
+      touch();
       const buf = Buffer.from(value);
       hash.update(buf);
-      out.write(buf);
+      if (!out.write(buf)) await once(out, 'drain');
       done += buf.length;
       const pct = total ? Math.floor(done * 100 / total) : 0;
       if (pct !== lastPct) {
@@ -97,16 +120,43 @@ async function download(url, target, expectedSize, expectedSha, onProgress) {
         onProgress && onProgress({ type: 'update', phase: 'download', percent: pct, done, total });
       }
     }
-  } finally {
-    await new Promise((resolve) => out.end(resolve));
-  }
-  const actual = hash.digest('hex');
-  if (expectedSha && actual.toLowerCase() !== String(expectedSha).toLowerCase()) {
+    await new Promise((resolve, reject) => {
+      out.end((err) => (err ? reject(err) : resolve()));
+      out.on('error', reject);
+    });
+    out = null;
+    const actual = hash.digest('hex');
+    if (expectedSha && actual.toLowerCase() !== String(expectedSha).toLowerCase()) {
+      throw new Error('安装包校验失败，已停止安装');
+    }
+    try { fs.unlinkSync(target); } catch {}
+    fs.renameSync(temp, target);
+  } catch (e) {
+    clearTimeout(timer);
+    if (out) {
+      try { out.destroy(); } catch {}
+    }
     try { fs.unlinkSync(temp); } catch {}
-    throw new Error('安装包校验失败，已停止安装');
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  try { fs.unlinkSync(target); } catch {}
-  fs.renameSync(temp, target);
+}
+
+async function downloadAny(url, target, size, sha, preferred, onProgress) {
+  const preferredKey = preferred || '';
+  const order = [...new Set([preferredKey, ...UPDATE_SOURCES])];
+  let lastError = null;
+  for (const source of order) {
+    try {
+      await download(withSource(source, url), target, size, sha, onProgress);
+      return;
+    } catch (e) {
+      lastError = e;
+      try { fs.unlinkSync(target + '.part'); } catch {}
+    }
+  }
+  throw new Error('安装包下载失败，已尝试多条线路' + (lastError && lastError.message ? `（${lastError.message}）` : ''));
 }
 
 async function install(onProgress) {
@@ -115,7 +165,7 @@ async function install(onProgress) {
   const win = manifest.windows || {};
   if (!win.url) throw new Error('更新清单缺少 Windows 安装包');
   const file = path.join(app.getPath('temp'), `yunshu-ssh-setup-${manifest.build || Date.now()}.exe`);
-  await download(withSource(found.source, win.url), file, win.size, win.sha256, onProgress);
+  await downloadAny(win.url, file, win.size, win.sha256, found.source, onProgress);
   const child = spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: false });
   child.unref();
   setTimeout(() => app.quit(), 600);
