@@ -3,7 +3,8 @@
 'use strict';
 
 const native = window.yunshu || null;
-const desktopNavMode = !!(native && native.platform === 'desktop');
+const desktopShell = !!(native && native.platform === 'desktop');
+const desktopNavMode = false;
 const $ = (s) => document.querySelector(s);
 const KEY = 'yunshu.client.v1';
 /** 打包时写死官方同步地址，用户看不到也可不改 */
@@ -46,7 +47,7 @@ if (!native) {
     '这是云枢 SSH 客户端界面。<br>请使用 Windows 客户端或安卓 App 打开。</div>';
   return;
 }
-if (desktopNavMode) document.body.classList.add('desktop-nav');
+if (desktopShell) document.body.classList.add('desktop-shell');
 
 /* ------------------------------ 状态 ------------------------------ */
 /** 快捷键栏默认显示：常用编辑键 + 方向键 + 常用组合键 + 文件操作 */
@@ -242,6 +243,77 @@ function openModal(html, onMount) {
   return close;
 }
 function closeModal() { if (modalCloser) modalCloser(); }
+
+let desktopPage = null;
+function hideDesktopPages() {
+  ['settingsPage', 'accountPage', 'aboutPage'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = true;
+  });
+}
+function openDesktopPage(page) {
+  if (!desktopShell) return false;
+  desktopPage = page;
+  hideDesktopPages();
+  const el = document.getElementById(page + 'Page');
+  if (!el) return false;
+  if (page === 'settings') renderSettingsPage();
+  if (page === 'about') renderAboutPage();
+  if (page === 'account') { renderAccountPage(); refreshAccountPage(); }
+  el.hidden = false;
+  $('#welcome').hidden = true;
+  $('#tabs').hidden = true;
+  $('#statusbar').hidden = true;
+  for (const t of tabs.values()) t.wrap.classList.add('hidden');
+  closeAccountPopover();
+  return true;
+}
+function closeDesktopPage() {
+  hideDesktopPages();
+  desktopPage = null;
+  showHomeView('hosts');
+}
+function openAccountPopover() {
+  if (!desktopShell) return;
+  const p = $('#accountPopover');
+  if (!p) return;
+  renderAccountPopover();
+  p.hidden = false;
+  const r = $('#btnAccount').getBoundingClientRect();
+  const width = p.offsetWidth || 360;
+  const height = p.offsetHeight || 420;
+  let left = Math.max(12, r.left);
+  if (left + width > window.innerWidth - 12) left = window.innerWidth - width - 12;
+  let top = r.bottom + 10;
+  if (top + height > window.innerHeight - 12) top = Math.max(12, r.top - height - 10);
+  p.style.left = left + 'px';
+  p.style.top = top + 'px';
+  if (syncApi.usable()) refreshAccountPage();
+}
+function closeAccountPopover() {
+  const p = $('#accountPopover');
+  if (p) p.hidden = true;
+}
+function toggleAccountPopover() {
+  const p = $('#accountPopover');
+  if (!p) return;
+  if (p.hidden) openAccountPopover(); else closeAccountPopover();
+}
+function renderAccountPopover() {
+  if (!desktopShell) return;
+  const cfg = state.settings.sync || {};
+  const logged = !!cfg.token;
+  const a = accountDisplayData();
+  const name = $('#acpName'), email = $('#acpEmail'), plan = $('#acpPlan'), logout = $('#acpLogout');
+  if (!name || !email || !plan) return;
+  name.textContent = logged ? a.nickname : '未登录';
+  email.textContent = logged ? a.email : '登录后同步主机、密钥与历史';
+  plan.textContent = logged ? a.planLabel.toUpperCase() : '本地模式';
+  plan.className = 'acp-plan ' + (logged ? (a.isPro ? 'pro' : 'free') : 'local');
+  if (logout) logout.hidden = !logged;
+  const acp = $('#acpAccount');
+  if (acp) acp.title = logged ? '我的账户' : '登录同步账号';
+}
 
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('.pw-eye');
@@ -1867,6 +1939,13 @@ $('#btnLocalTerminal').onclick = () => connectLocal();
 function activateTab(sid) {
   const tab = tabs.get(sid); if (!tab) return;
   activeSid = sid;
+  if (desktopShell) {
+    hideDesktopPages();
+    desktopPage = null;
+    closeAccountPopover();
+    $('#tabs').hidden = false;
+    $('#statusbar').hidden = false;
+  }
   if (isMobile() || desktopNavMode) {
     if (mobilePage !== 'terminal') mobilePreviousPage = mobilePage;
     mobilePage = 'terminal';
@@ -1903,6 +1982,11 @@ function closeTab(sid, keepPage) {
   else updateMobileChrome();
   updateKeybar();
   renderTabs(); renderHosts();
+  if (desktopShell && tabs.size === 0) {
+    $('#tabs').hidden = true;
+    $('#statusbar').hidden = true;
+    $('#welcome').hidden = false;
+  }
 }
 
 function renderTabs() {
@@ -2497,11 +2581,12 @@ async function refreshAccountPage() {
   }
   cfg.accountLoading = false;
   renderAccount();
-  if (mobilePage === 'account') renderAccountPage();
+  if (mobilePage === 'account' || desktopPage === 'account') renderAccountPage();
 }
 
 function openAccountPage() {
   if (!syncApi.usable()) return openSyncModal('login');
+  if (desktopShell) return openDesktopPage('account');
   showMobilePage('account');
   renderAccountPage();
   refreshAccountPage();
@@ -2740,7 +2825,8 @@ async function logoutAccount() {
   if (!(await confirmBox('退出登录', '退出后本机同步登录失效，本地主机配置仍然保留。', '退出登录'))) return;
   try { await syncApi.request('/api/logout', 'POST', {}); } catch {}
   clearSyncLogin();
-  showMobilePage('me');
+  closeAccountPopover();
+  if (desktopShell) closeDesktopPage(); else showMobilePage('me');
   toast('已退出登录');
 }
 
@@ -2750,8 +2836,13 @@ function renderAccount() {
   const u = a.user || {};
   const name = cfg.token ? (u.nickname || u.username || cfg.username || '已登录') : '未登录';
   $('#accountName').textContent = name;
-  $('#accountAvatar').textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
+  if (desktopShell) {
+    $('#accountAvatar').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg>';
+  } else {
+    $('#accountAvatar').textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
+  }
   $('#btnSideSync').disabled = !syncApi.usable();
+  renderAccountPopover();
   const meName = $('#meName'); if (meName) meName.textContent = name;
   const meBadge = $('#meBadge');
   if (meBadge) {
@@ -2765,6 +2856,14 @@ function renderAccount() {
 
 function showHomeView(view) {
   if (isMobile() || desktopNavMode) { showMobilePage(view || state.sideView); return; }
+  if (desktopShell) {
+    hideDesktopPages();
+    desktopPage = null;
+    closeAccountPopover();
+    for (const t of tabs.values()) t.wrap.classList.add('hidden');
+    $('#statusbar').hidden = true;
+    $('#tabs').hidden = tabs.size === 0;
+  }
   activeFilter = '';
   $('#search').value = '';
   setSideView(view || state.sideView);
@@ -2775,9 +2874,36 @@ function showHomeView(view) {
 }
 
 function openAccountPanel() {
+  if (desktopShell) return syncApi.usable() ? openDesktopPage('account') : openSyncModal('login');
   if (syncApi.usable()) settingsModal(); else openSyncModal('login');
 }
-$('#btnAccount').onclick = openAccountPanel;
+$('#btnAccount').onclick = (e) => {
+  if (desktopShell) { e.stopPropagation(); toggleAccountPopover(); }
+  else openAccountPanel();
+};
+$('#acpAccount').onclick = () => {
+  closeAccountPopover();
+  if (syncApi.usable()) openDesktopPage('account');
+  else openSyncModal('login');
+};
+$('#accountPopover').onclick = (e) => {
+  const row = e.target.closest('[data-acp]');
+  if (!row) return;
+  const act = row.dataset.acp;
+  closeAccountPopover();
+  if (act === 'account') return openDesktopPage('account');
+  if (act === 'settings') return openDesktopPage('settings');
+  if (act === 'feedback') return toast('反馈入口还在接入中');
+  if (act === 'about') return openDesktopPage('about');
+  if (act === 'logout') return logoutAccount();
+};
+document.addEventListener('click', (e) => {
+  const p = $('#accountPopover');
+  if (!p || p.hidden) return;
+  if ($('#btnAccount').contains(e.target) || p.contains(e.target)) return;
+  closeAccountPopover();
+});
+window.addEventListener('resize', () => closeAccountPopover());
 $('#btnSideSync').onclick = () => syncApi.full();
 $('#btnWelcomeAdd').onclick = () => {
   if (state.sideView === 'packs') addPack();
@@ -2790,7 +2916,7 @@ $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
 /* ------------------------------ 移动端三页交互 ------------------------------ */
 $('#mobileVault').onclick = () => { if (isMobile() || desktopNavMode) openAccountPage(); else openAccountPanel(); };
 $('#meAccount').onclick = () => { if (isMobile() || desktopNavMode) openAccountPage(); else openAccountPanel(); };
-$('#btnAccountBack').onclick = () => showMobilePage('me');
+$('#btnAccountBack').onclick = () => { if (desktopShell) closeDesktopPage(); else showMobilePage('me'); };
 $('#accountBody').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-acct]');
   if (!btn) return;
@@ -2822,11 +2948,19 @@ $('#accountBody').addEventListener('click', (e) => {
   if (act === 'logout') return logoutAccount();
   if (act === 'delete') return deleteAccountModal();
 });
-$('#meSettings').onclick = () => { if (isMobile() || desktopNavMode) showMobilePage('settings'); else settingsModal(); };
+$('#meSettings').onclick = () => {
+  if (desktopShell) openDesktopPage('settings');
+  else if (isMobile() || desktopNavMode) showMobilePage('settings');
+  else settingsModal();
+};
 $('#meFeedback').onclick = () => toast('反馈入口还在接入中');
-$('#meAbout').onclick = () => { if (isMobile() || desktopNavMode) showMobilePage('about'); else toast('云枢 SSH v' + (native.appVersion || '1.1.0')); };
-$('#btnSettingsBack').onclick = () => showMobilePage('me');
-$('#btnAboutBack').onclick = () => showMobilePage('me');
+$('#meAbout').onclick = () => {
+  if (desktopShell) openDesktopPage('about');
+  else if (isMobile() || desktopNavMode) showMobilePage('about');
+  else toast('云枢 SSH v' + (native.appVersion || '1.1.0'));
+};
+$('#btnSettingsBack').onclick = () => { if (desktopShell) closeDesktopPage(); else showMobilePage('me'); };
+$('#btnAboutBack').onclick = () => { if (desktopShell) closeDesktopPage(); else showMobilePage('me'); };
 $('#aboutBody').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-set]');
   if (!btn) return;
@@ -3316,10 +3450,20 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ------------------------------ 初始化 ------------------------------ */
+if (desktopShell) {
+  state.sideView = 'hosts';
+  activeFilter = '';
+  hideDesktopPages();
+  desktopPage = null;
+  $('#welcome').hidden = false;
+  $('#tabs').hidden = true;
+  $('#statusbar').hidden = true;
+}
 renderSide();
 renderAccount();
 renderTabs();
 syncApi.badge();
+if (desktopShell && syncApi.usable()) refreshAccountPage();
 if (isMobile() || desktopNavMode) showMobilePage('control');
 updateMobileChrome();
 maybeAutoCheckUpdate();
