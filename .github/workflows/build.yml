@@ -81,7 +81,7 @@ jobs:
           path: clients/android/app/build/outputs/apk/release/app-release.apk
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
