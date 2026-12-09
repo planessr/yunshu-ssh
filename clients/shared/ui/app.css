@@ -1499,3 +1499,146 @@ body.desktop-shell #mobileNav button svg {
   fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
 }
 body.desktop-shell #mobileNav button.active svg { stroke: #3ddc97; }
+
+
+/* 套餐徽标：企业版等较长名称保持单行，避免被挤成多行 */
+.acct-plan {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1;
+}
+.acct-plan svg { flex: 0 0 12px; }
+
+
+/* 设备管理：长 UA / 浏览器标识不撑破行，删除按钮固定右侧 */
+.dev-row { align-items: flex-start; gap: 9px; }
+.dev-main { min-width: 0; overflow: hidden; }
+.dev-main b {
+  display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; line-height: 1.35;
+}
+.dev-main span {
+  display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; line-height: 1.35;
+}
+.dev-del {
+  flex: 0 0 auto; min-width: 58px; margin-left: auto; white-space: nowrap;
+  align-self: center;
+}
+.dev-list { overflow-x: hidden; }
+
+/* 手动同步：状态切换时只更新图标与文案，避免整行跳动 */
+.sync-now-row .set-ico { transition: background-color .18s ease; }
+.sync-now-row .sync-check, .sync-now-row .sync-x { animation: syncPop .2s ease-out both; }
+.sync-now-row .set-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ================= Windows：顶部标签栏 + 右侧悬浮菜单 ================= */
+body.desktop-shell.term-focus #sidebar { display: none !important; }
+
+body.desktop-shell #tabs {
+  height: 64px; flex: 0 0 64px; gap: 6px; padding: 0 14px;
+  background: #05080b; border-bottom: 1px solid #151c23;
+}
+body.desktop-shell #tabs .term-avatar {
+  width: 44px; height: 44px; flex: 0 0 44px; margin-right: 6px;
+  display: grid; place-items: center; border-radius: 50%; padding: 0;
+  border: 1px solid #e6ebef; background: #d8dde2; color: #6d7a86;
+  box-shadow: 0 4px 16px rgba(0,0,0,.35);
+}
+body.desktop-shell #tabs .term-avatar svg { width: 25px; height: 25px; fill: #fff; stroke: #aab5bf; stroke-width: .7; }
+body.desktop-shell #tabs .term-avatar:hover { background: #eef3f7; }
+body.desktop-shell #tabs .tab {
+  height: 40px; max-width: 230px; padding: 0 10px 0 13px; border-radius: 9px;
+  border: 1px solid transparent; color: #8b98a5; font-size: 13px;
+}
+body.desktop-shell #tabs .tab .tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body.desktop-shell #tabs .tab.active {
+  background: #121920; color: #f1f5f8; border-color: #222d37;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.02);
+}
+body.desktop-shell #tabs .tab .tab-dot { width: 7px; height: 7px; }
+body.desktop-shell #tabs .tab.connected .tab-dot { background: #10b981; box-shadow: 0 0 6px rgba(16,185,129,.55); }
+body.desktop-shell #tabs .tab .tab-close { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border-radius: 5px; font-size: 14px; }
+body.desktop-shell #tabs .tab .tab-close:hover { background: rgba(255,255,255,.06); }
+body.desktop-shell #tabs .term-plus {
+  width: 38px; height: 38px; flex: 0 0 38px; border-radius: 9px; border: 1px solid #1d252d;
+  background: #0b1015; color: #c9d4dd; font-size: 21px; font-weight: 300; line-height: 1;
+}
+body.desktop-shell #tabs .term-plus:hover { background: #131a20; border-color: #2a353f; color: #fff; }
+body.desktop-shell #tabs .term-panel-btn {
+  width: 38px; height: 38px; flex: 0 0 38px; margin-left: auto; border-radius: 9px;
+  border: 1px solid #1d252d; background: #0b1015; color: #d4dee6; display: grid; place-items: center;
+}
+body.desktop-shell #tabs .term-panel-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+body.desktop-shell #tabs .term-panel-btn:hover { background: #131a20; border-color: #2a353f; color: #fff; }
+
+body.desktop-shell .side-panel {
+  top: 76px; right: 16px; bottom: 42px; width: 430px; max-width: calc(100vw - 32px);
+  border: 1px solid #202830; border-radius: 15px; background: #0b1015;
+  box-shadow: 0 24px 70px rgba(0,0,0,.58); overflow: hidden;
+}
+body.desktop-shell .side-panel.open { display: flex; }
+body.desktop-shell .panel-head { height: 58px; flex: 0 0 58px; padding: 8px 12px 8px 14px; border-bottom: 1px solid #1b232b; }
+body.desktop-shell .panel-tabs { display: none !important; }
+body.desktop-shell .panel-icons { display: flex; align-items: center; gap: 2px; }
+body.desktop-shell .panel-icons button {
+  width: 38px; height: 38px; display: grid; place-items: center;
+  border: 0; border-radius: 9px; background: transparent; color: #84929e;
+}
+body.desktop-shell .panel-icons button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
+body.desktop-shell .panel-icons button:hover { color: #d9e2e9; background: #141b22; }
+body.desktop-shell .panel-icons button.active { color: #f3f7fa; background: #20272e; }
+body.desktop-shell .panel-titlebar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 18px 12px; flex: 0 0 auto;
+}
+body.desktop-shell .panel-titlebar h2 { margin: 0; font-size: 16px; font-weight: 700; color: #eef3f7; letter-spacing: .2px; }
+body.desktop-shell .panel-refresh { border: 0; background: transparent; color: #9aa7b3; font-size: 12px; padding: 4px 2px; }
+body.desktop-shell .panel-refresh:hover { color: #fff; }
+body.desktop-shell .panel-body { padding: 0 16px 16px; overflow-y: auto; }
+body.desktop-shell .panel-body .snippet-add { margin-top: 0; }
+body.desktop-shell .panel-history-row {
+  display: flex; align-items: flex-start; gap: 9px; padding: 11px 8px;
+  border-bottom: 1px solid #171f26; border-radius: 8px;
+}
+body.desktop-shell .panel-history-row:hover { background: #111820; }
+body.desktop-shell .panel-history-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+body.desktop-shell .panel-history-main b { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: #dce7ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.desktop-shell .panel-history-main span { font-size: 10.5px; color: #758490; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.desktop-shell .panel-history-row .history-act { flex: 0 0 28px; }
+body.desktop-shell .panel-theme-picker { padding: 0; border: 0; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+body.desktop-shell .panel-theme-picker .theme-swatch { height: 72px; }
+body.desktop-shell .panel-theme-list { display: flex; flex-direction: column; gap: 10px; }
+
+/* 安卓保持原三栏面板，不显示 Windows 的四图标菜单和标题栏 */
+body:not(.desktop-shell) .desktop-panel-icons { display: none !important; }
+body:not(.desktop-shell) .panel-titlebar { display: none !important; }
+
+.panel-history-row .history-act {
+  width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center;
+  border: 1px solid #26313b; border-radius: 7px; background: #111820;
+  color: #9fb0bd; font-size: 13px; line-height: 1; padding: 0;
+}
+.panel-history-row .history-act:hover { color: #3ddc97; border-color: rgba(61,220,151,.35); background: rgba(61,220,151,.06); }
+
+/* 设备管理（桌面端补齐基础样式） */
+body.desktop-shell .dev-list { margin: 14px 0 4px; border: 1px solid #1d252e; border-radius: 10px; max-height: 46vh; overflow-y: auto; overflow-x: hidden; }
+body.desktop-shell .dev-row { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-bottom: 1px solid #1a222a; }
+body.desktop-shell .dev-row:last-child { border-bottom: 0; }
+body.desktop-shell .dev-ico { width: 32px; height: 32px; flex: 0 0 32px; border-radius: 8px; background: #2a323b; display: grid; place-items: center; color: #ced7df; font-size: 15px; }
+body.desktop-shell .dev-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+body.desktop-shell .dev-main b { font-size: 12.5px; color: #eef3f7; font-weight: 550; }
+body.desktop-shell .dev-main span { font-size: 10.5px; color: #788592; }
+body.desktop-shell .dev-current { display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 4px; background: rgba(59,130,246,.14); color: #7ab5ff; font-size: 9px; font-style: normal; font-weight: 500; vertical-align: 1px; }
+body.desktop-shell .dev-online { color: #34d399; font-style: normal; }
+body.desktop-shell .dev-del {
+  height: 28px; min-width: 62px; flex: 0 0 auto; margin-left: auto; align-self: center;
+  padding: 0 10px; border: 1px solid #3a2529; border-radius: 7px;
+  background: #160f12; color: #ff8a8a; font-size: 10.5px; line-height: 1; white-space: nowrap;
+}
+body.desktop-shell .dev-del:hover { background: #221317; border-color: #63323a; color: #ffb0b0; }
+body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: #ff8a8a; }

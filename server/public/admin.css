@@ -244,3 +244,20 @@ input::placeholder { color: #52665e; }
   .dev-table th:nth-child(3), .dev-table td:nth-child(3) { display: none; }
   .dev-table th, .dev-table td { padding: 11px 10px; }
 }
+
+/* 主机凭据：密码显示/复制，私钥查看/下载 */
+.secret-row {
+  margin-top: 10px; display: flex; align-items: center; gap: 7px;
+  min-height: 32px; padding: 5px 8px; border: 1px solid #27313b;
+  border-radius: 8px; background: #0d1319;
+}
+.secret-label { flex: 0 0 auto; color: #8593a0; font-size: 11px; }
+.secret-value {
+  flex: 1; min-width: 0; font-family: var(--mono); font-size: 11px;
+  color: #c7d5df; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.key-view {
+  width: 100%; min-height: 300px; resize: vertical; border: 1px solid #27313b;
+  border-radius: 9px; background: #090e13; color: #b9e7cf; padding: 10px;
+  font-family: var(--mono); font-size: 11px; line-height: 1.55; outline: none;
+}

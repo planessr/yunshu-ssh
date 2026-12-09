@@ -35,6 +35,7 @@
       <button class="nav-item" data-nav="users"><span>◉</span>用户管理</button>
       <button class="nav-item" data-nav="plans"><span>▤</span>套餐商城</button>
       <button class="nav-item" data-nav="codes"><span>⌘</span>兑换码</button>
+      <button class="nav-item" data-nav="invites"><span>✉</span>邀请码</button>
     </nav>
     <div class="side-bottom">
       <div class="server-state"><i id="serverDot"></i><span id="serverText">连接中…</span></div>
@@ -85,6 +86,39 @@
     <section id="view-plans" class="view" hidden>
       <div class="toolbar"><p class="muted">套餐决定同步主机与设备额度，兑换码按套餐开通。</p><div class="spacer"></div><button class="btn primary" id="addPlanBtn">+ 新建套餐</button></div>
       <div id="planGrid" class="plan-grid"></div>
+    </section>
+
+    <section id="view-invites" class="view" hidden>
+      <div class="split">
+        <div class="panel">
+          <div class="panel-head"><h2>生成注册邀请码</h2></div>
+          <form id="inviteForm" class="form-grid">
+            <label>数量<input id="inviteCount" type="number" min="1" max="50" value="1"></label>
+            <label>每条可用次数<input id="inviteUses" type="number" min="1" max="100" value="1"></label>
+            <label>有效天数<input id="inviteDays" type="number" min="1" max="3650" value="30"></label>
+            <label class="span2">备注<input id="inviteNote" maxlength="80" placeholder="例如：3 月新用户邀请"></label>
+            <div class="span2"><button class="btn primary" type="submit">生成邀请码</button></div>
+          </form>
+          <div id="inviteResult" class="code-result" hidden></div>
+        </div>
+        <div class="panel code-help">
+          <div class="panel-head"><h2>邀请码规则</h2></div>
+          <ul class="rules">
+            <li>用户注册时必须填写有效邀请码。</li>
+            <li>可限制每条邀请码的注册次数和有效天数。</li>
+            <li>删除后立即失效，已注册用户不受影响。</li>
+            <li>邀请码独立于套餐兑换码，不能用于续费或升级。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="toolbar"><input id="inviteSearch" class="search" placeholder="搜索邀请码 / 备注"><div class="spacer"></div></div>
+      <div class="panel table-wrap">
+        <table class="data-table">
+          <thead><tr><th>邀请码</th><th>已用 / 次数</th><th>有效期</th><th>备注</th><th>状态</th><th></th></tr></thead>
+          <tbody id="inviteRows"></tbody>
+        </table>
+        <div id="inviteEmpty" class="empty" hidden>暂无邀请码</div>
+      </div>
     </section>
 
     <section id="view-codes" class="view" hidden>

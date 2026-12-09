@@ -706,40 +706,9 @@ public class SshBridge {
         String base = req.getString("url").replaceAll("/+$", "");
         String path = req.optString("path", "");
         String method = req.optString("method", "GET");
-        URL url = new URL(base + path);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(20000);
-        conn.setReadTimeout(20000);
-        conn.setRequestProperty("Content-Type", "application/json");
+        Object body = req.has("body") && !req.isNull("body") ? req.get("body") : null;
         String token = req.optString("token", "");
-        if (!token.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + token);
-
-        if (req.has("body") && !req.isNull("body")) {
-            conn.setDoOutput(true);
-            OutputStream os = conn.getOutputStream();
-            os.write(req.get("body").toString().getBytes(StandardCharsets.UTF_8));
-            os.flush();
-            os.close();
-        }
-
-        int status = conn.getResponseCode();
-        InputStream is = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-        byte[] bytes = is == null ? new byte[0] : readAll(is);
-        String text = new String(bytes, StandardCharsets.UTF_8);
-
-        JSONObject out = new JSONObject();
-        out.put("status", status);
-        if (text.isEmpty()) {
-            out.put("data", JSONObject.NULL);
-        } else {
-            try {
-                String trimmed = text.trim();
-                out.put("data", trimmed.startsWith("[") ? new JSONArray(trimmed) : new JSONObject(trimmed));
-            } catch (Exception e) {
-                out.put("data", text);
-            }
-        }
+        JSONObject out = TransportCrypto.request(base, path, method, body, token);
         ok(req.optString("reqId", ""), out);
     }
 

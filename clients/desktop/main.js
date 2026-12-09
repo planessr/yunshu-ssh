@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu, shell } = require('electron');
+const transportCrypto = require('./transport-crypto');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -147,21 +148,8 @@ ipcMain.handle('sftp:download', async (e, { host, remote, name }) => {
 });
 
 ipcMain.handle('sync:request', async (e, { url, method, path: p, token, body }) => {
-  const target = String(url || '').replace(/\/+$/, '') + p;
   try {
-    const res = await fetch(target, {
-      method: method || 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: 'Bearer ' + token } : {})
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(20000)
-    });
-    const text = await res.text();
-    let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
-    return { status: res.status, data };
+    return await transportCrypto.request(String(url || '').replace(/\/+$/, ''), p, method || 'GET', body, token);
   } catch (err) {
     return { status: 0, data: { error: '无法连接同步服务：' + (err.message || err) } };
   }

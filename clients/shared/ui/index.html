@@ -173,12 +173,37 @@
 
     <aside id="sidePanel" class="side-panel">
       <div class="panel-head">
-        <div class="panel-tabs">
+        <div class="panel-tabs mobile-panel-tabs">
           <button data-panel="files" class="active">文件</button>
           <button data-panel="snippets">命令</button>
           <button data-panel="info">信息</button>
         </div>
-        <button class="icon-btn" id="btnClosePanel">✕</button>
+        <div class="panel-icons desktop-panel-icons">
+          <button data-panel="snippets" class="active" title="快捷指令" aria-label="快捷指令">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-4 5 4 5"/><path d="M16 7l4 5-4 5"/><path d="M13.5 5l-3 14"/></svg>
+          </button>
+          <button data-panel="history" title="历史命令" aria-label="历史命令">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.8"/><path d="M12 7.6v4.8l3.1 1.9"/></svg>
+          </button>
+          <button data-panel="theme" title="主题" aria-label="主题">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.8a8.8 8.8 0 0 1 0-17.6c4.8 0 8.8 3.5 8.8 6.9 0 1.6-.8 2.4-2 2.4h-1.4a2 2 0 0 0-2 2v1c0 1.2-.8 2-2 2z"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="7" r="1.1" fill="currentColor" stroke="none"/><circle cx="16" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button data-panel="files" title="文件上传" aria-label="文件上传">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l1.8 2h6.9a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2Z"/><path d="M3.5 9.5h17"/></svg>
+          </button>
+        </div>
+        <button class="icon-btn" id="btnClosePanel" title="收起">✕</button>
+      </div>
+      <div class="panel-titlebar"><h2 id="panelTitle">快捷指令</h2><button class="ghost panel-refresh" id="btnPanelRefresh">↻ 刷新</button></div>
+      <div class="panel-body" id="panelHistory" hidden>
+        <div class="snippet-add"><input id="panelHistorySearch" placeholder="搜索历史命令"></div>
+        <div id="panelHistoryList" class="file-list"></div>
+      </div>
+      <div class="panel-body" id="panelTheme" hidden>
+        <div id="panelThemeList" class="panel-theme-list"></div>
+      </div>
+      <div class="panel-body" id="panelInfo" hidden>
+        <div id="hostInfo" class="info-list"></div>
       </div>
       <div class="panel-body" id="panelFiles">
         <div class="pathbar">
@@ -200,9 +225,6 @@
           <button class="icon-btn" id="btnAddSnip">＋</button>
         </div>
         <div id="snippetList" class="file-list"></div>
-      </div>
-      <div class="panel-body" id="panelInfo" hidden>
-        <div id="hostInfo" class="info-list"></div>
       </div>
     </aside>
 

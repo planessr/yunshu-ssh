@@ -6,6 +6,7 @@
     plans: [],
     users: [],
     codes: [],
+    invites: [],
     detail: null,
     view: 'overview',
     tab: 'overview',
@@ -16,6 +17,7 @@
     overview: ['概览', '服务端运行状态与用户概况'],
     users: ['用户管理', '账号、套餐、设备与同步数据'],
     user: ['用户详情', '设备、主机、快捷指令与兑换记录'],
+    invites: ['邀请码', '管理用户注册所需的邀请码'],
     plans: ['套餐商城', '配置可兑换的套餐与额度'],
     codes: ['兑换码', '生成、作废与追踪套餐兑换码']
   };
@@ -94,6 +96,17 @@
   function usageText(u) {
     return `主机 ${u.hosts} · 指令 ${u.snippets} · 包 ${u.packs}`;
   }
+  function quotaText(v) { return Number(v) === 0 ? '不限' : String(v); }
+  function downloadKey(h) {
+    const blob = new Blob([h.privateKey || ''], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = ((h.name || h.host || 'host') + '.key').replace(/[^\w\u4e00-\u9fa5.-]+/g, '_');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast('私钥已下载');
+  }
 
   /* ---------------- 登录 / 初始化 ---------------- */
   function showAuth(mode = 'login') {
@@ -165,6 +178,7 @@
     if (view === 'overview') loadOverview();
     if (view === 'users') renderUsers();
     if (view === 'plans') renderPlans();
+    if (view === 'invites') { renderInvites(); loadInvites().catch((err) => toast(err.message, true)); }
     if (view === 'codes') { renderCodePlanOptions(); renderCodes(); loadCodes().catch((err) => toast(err.message, true)); }
   }
   $$('.nav-item').forEach((el) => el.addEventListener('click', () => switchView(el.dataset.nav)));
@@ -298,8 +312,8 @@
         <div class="muted">${u.planExpiresAt ? `到期 ${esc(fmtDay(u.planExpiresAt))}（${esc(fromNow(u.planExpiresAt))}）` : (u.plan === 'free' ? 'Free / 长期' : '长期')}</div>
       </div>
       <div class="detail-grid">
-        <div class="mini-stat"><span>主机 / 额度</span><strong>${u.usage.hosts}<small class="muted"> / ${u.maxHosts}</small></strong></div>
-        <div class="mini-stat"><span>设备 / 额度</span><strong>${u.usage.devices}<small class="muted"> / ${u.maxDevices}</small></strong></div>
+        <div class="mini-stat"><span>主机 / 额度</span><strong>${u.usage.hosts}<small class="muted"> / ${quotaText(u.maxHosts)}</small></strong></div>
+        <div class="mini-stat"><span>设备 / 额度</span><strong>${u.usage.devices}<small class="muted"> / ${quotaText(u.maxDevices)}</small></strong></div>
         <div class="mini-stat"><span>快捷指令</span><strong>${u.usage.snippets}</strong></div>
         <div class="mini-stat"><span>最近同步</span><strong style="font-size:13px">${esc(d.syncUpdatedAt ? fmtDate(d.syncUpdatedAt) : '从未同步')}</strong></div>
       </div>
@@ -336,7 +350,7 @@
         <dt>当前套餐</dt><dd>${esc(u.planName)}（${esc(u.effectivePlan)}）</dd>
         <dt>套餐到期</dt><dd>${u.planExpiresAt ? `${esc(fmtDate(u.planExpiresAt))} · ${esc(fromNow(u.planExpiresAt))}` : 'Free / 长期'}</dd>
         <dt>套餐来源</dt><dd>${u.planSource === 'redeem' ? '兑换码' : '管理员设置'}</dd>
-        <dt>额度</dt><dd>${u.maxHosts} 台主机 · ${u.maxDevices} 台设备</dd>
+        <dt>额度</dt><dd>${quotaText(u.maxHosts)} 台主机 · ${quotaText(u.maxDevices)} 台设备</dd>
         <dt>已用</dt><dd>${usageText(u.usage)}</dd>
         <dt>账号状态</dt><dd>${u.disabled ? '已停用（无法登录）' : '正常'}</dd>
         <dt>创建时间</dt><dd>${esc(fmtDate(u.createdAt))}</dd>
@@ -350,13 +364,42 @@
       $$('[data-kick]').forEach((b) => b.addEventListener('click', () => kickDevice(b.dataset.kick)));
     }
     if (state.tab === 'hosts') {
-      box.innerHTML = `<div class="detail-section"><div class="panel-head"><h2>主机清单</h2><span class="muted">只读 · 密码 / 私钥不展示</span></div><div class="detail-pad">
-        <div class="host-grid">${d.hosts.map((h) => `<div class="host-card">
+      box.innerHTML = `<div class="detail-section"><div class="panel-head"><h2>主机清单</h2><span class="muted">管理员可查看主机凭据</span></div><div class="detail-pad">
+        <div class="host-grid">${d.hosts.map((h) => `<div class="host-card" data-host-id="${esc(h.id)}">
           <h4>${esc(h.name || h.host)}</h4><div class="addr">${esc(h.username)}@${esc(h.host)}:${h.port}</div>
           <div class="meta"><span class="badge">${esc(h.group)}</span><span class="badge ${h.authType === 'key' ? 'blue' : ''}">${h.authType === 'key' ? '密钥' : h.authType === 'agent' ? 'Agent' : '密码'}</span>${h.hasPassword ? '<span class="badge amber">已存密码</span>' : ''}${h.hasPrivateKey ? '<span class="badge blue">已存私钥</span>' : ''}</div>
+          ${h.hasPassword ? `<div class="secret-row"><span class="secret-label">密码</span><code class="secret-value" data-pass-value="${esc(h.id)}">••••••••</code><button class="copy-mini" data-pass-eye="${esc(h.id)}">显示</button><button class="copy-mini" data-pass-copy="${esc(h.id)}">复制</button></div>` : ''}
+          ${h.hasPrivateKey ? `<div class="secret-row"><span class="secret-label">私钥</span><code class="secret-value">已保存</code><button class="copy-mini" data-key-view="${esc(h.id)}">查看</button><button class="copy-mini" data-key-download="${esc(h.id)}">下载</button></div>` : ''}
           ${h.note ? `<div class="note">${esc(h.note)}</div>` : ''}
         </div>`).join('') || '<div class="empty">该用户还没有同步主机</div>'}</div>
       </div></div>`;
+      const hostById = (id) => d.hosts.find((h) => String(h.id) === String(id));
+      $$('[data-pass-eye]').forEach((b) => b.addEventListener('click', () => {
+        const h = hostById(b.dataset.passEye);
+        if (!h) return;
+        const val = $('[data-pass-value="' + CSS.escape(String(h.id)) + '"]', box);
+        if (!val) return;
+        const show = val.dataset.shown !== '1';
+        val.textContent = show ? h.password : '••••••••';
+        val.dataset.shown = show ? '1' : '0';
+        b.textContent = show ? '隐藏' : '显示';
+      }));
+      $$('[data-pass-copy]').forEach((b) => b.addEventListener('click', () => {
+        const h = hostById(b.dataset.passCopy);
+        if (h && h.password) copyText(h.password);
+      }));
+      $$('[data-key-view]').forEach((b) => b.addEventListener('click', () => {
+        const h = hostById(b.dataset.keyView); if (!h || !h.privateKey) return toast('该主机没有可查看的私钥', true);
+        openModal({
+          title: `私钥 · ${h.name || h.host}`,
+          body: `<p class="muted" style="font-size:12px;margin:0 0 8px">仅管理员可见，请妥善保管。</p><textarea class="key-view" readonly>${esc(h.privateKey)}</textarea>`,
+          submitText: '下载私钥',
+          onSubmit: async () => downloadKey(h)
+        });
+      }));
+      $$('[data-key-download]').forEach((b) => b.addEventListener('click', () => {
+        const h = hostById(b.dataset.keyDownload); if (h && h.privateKey) downloadKey(h);
+      }));
     }
     if (state.tab === 'snippets') {
       box.innerHTML = `<div class="detail-section"><div class="panel-head"><h2>快捷指令</h2><span class="muted">只读 · 来自用户同步快照</span></div>
@@ -376,13 +419,14 @@
 
   function openPlanAdjust() {
     const u = state.detail.user;
-    const planOptions = state.plans.map((p) => `<option value="${esc(p.id)}" ${u.plan === p.id ? 'selected' : ''}>${esc(p.name)}（${p.maxHosts} 主机 / ${p.maxDevices} 设备）</option>`).join('');
+    const planOptions = state.plans.map((p) => `<option value="${esc(p.id)}" ${u.plan === p.id ? 'selected' : ''}>${esc(p.name)}（${quotaText(p.maxHosts)} 主机 / ${quotaText(p.maxDevices)} 设备）</option>`).join('');
     openModal({
       title: `调整套餐 · ${u.username}`,
       body: `<div class="modal-form-grid">
         <label>套餐<select id="adjustPlanId">${planOptions}<option value="custom" ${u.plan === 'custom' ? 'selected' : ''}>自定义额度</option></select></label>
         <label>设置天数（从今天起，0 = 长期）<input id="adjustDays" type="number" min="0" max="3650" value="${u.planExpiresAt ? Math.max(1, Math.ceil((Date.parse(u.planExpiresAt) - Date.now()) / 864e5)) : 30}"></label>
-        <label class="span2" id="customQuotaWrap" hidden>自定义额度：主机 <input id="customHosts" type="number" min="1" max="500" value="${u.maxHosts}" style="width:110px;display:inline-block"> 台 · 设备 <input id="customDevices" type="number" min="1" max="20" value="${u.maxDevices}" style="width:90px;display:inline-block"> 台</label>
+        <label class="span2" id="customQuotaWrap" hidden>自定义额度：主机 <input id="customHosts" type="number" min="0" value="${u.maxHosts}" style="width:110px;display:inline-block"> 台 · 设备 <input id="customDevices" type="number" min="0" value="${u.maxDevices}" style="width:90px;display:inline-block"> 台</label>
+        <p class="muted span2" style="font-size:12px;margin-top:-4px">额度填 0 = 不限，可填 1000、10000 等任意非负整数。</p>
         <p class="form-error span2" id="adjustError"></p>
         <p class="muted span2" style="font-size:12px">提示：调整套餐会立即覆盖当前额度；如需在原到期时间上续期，请使用兑换码或在用户详情外单独续期。</p>
       </div>`,
@@ -450,7 +494,7 @@
     $('#planGrid').innerHTML = state.plans.map((p) => `<div class="plan-card ${p.active ? '' : 'off'}">
       <div class="top"><div><h3>${esc(p.name)}</h3><div class="id">${esc(p.id)}</div></div><span class="badge ${p.active ? 'green' : 'red'}">${p.active ? '上架' : '下架'}</span></div>
       <div class="desc">${esc(p.description || '暂无描述')}</div>
-      <div class="plan-quota"><div><strong>${p.maxHosts}</strong>主机额度</div><div><strong>${p.maxDevices}</strong>设备额度</div></div>
+      <div class="plan-quota"><div><strong>${quotaText(p.maxHosts)}</strong>主机额度</div><div><strong>${quotaText(p.maxDevices)}</strong>设备额度</div></div>
       <div class="muted" style="font-size:12px">${esc(p.features || '—')}</div>
       <div class="foot"><span class="price">${p.priceCents ? '¥' + (p.priceCents / 100).toFixed(2) : '仅兑换码'} <small>${p.days ? `· ${p.days} 天` : '· 长期'}</small></span><button class="btn small" data-plan="${esc(p.id)}">编辑</button></div>
     </div>`).join('') || '<div class="empty">暂无套餐</div>';
@@ -466,8 +510,9 @@
         <label>套餐名称<input id="planName" value="${esc(p.name)}" placeholder="Pro 专业版" required></label>
         <label>有效天数<input id="planDays" type="number" min="0" max="3650" value="${p.days}"></label>
         <label>排序<input id="planSort" type="number" value="${p.sort || 0}"></label>
-        <label>主机额度<input id="planHosts" type="number" min="1" max="500" value="${p.maxHosts}"></label>
-        <label>设备额度<input id="planDevices" type="number" min="1" max="20" value="${p.maxDevices}"></label>
+        <label>主机额度<input id="planHosts" type="number" min="0" value="${p.maxHosts}" placeholder="0 = 不限"></label>
+        <label>设备额度<input id="planDevices" type="number" min="0" value="${p.maxDevices}" placeholder="0 = 不限"></label>
+        <p class="muted span2" style="font-size:12px;margin-top:-4px">额度填 0 = 不限；可填 1000、10000 等任意非负整数。</p>
         <label>价格（元）<input id="planPrice" type="number" min="0" step="0.01" value="${(p.priceCents / 100).toFixed(2)}"></label>
         <label>状态<select id="planActive"><option value="1" ${p.active ? 'selected' : ''}>上架</option><option value="0" ${!p.active ? 'selected' : ''}>下架</option></select></label>
         <label class="span2">描述<input id="planDesc" value="${esc(p.description)}" maxlength="200"></label>
@@ -479,8 +524,8 @@
         const body = {
           name: $('#planName').value.trim(),
           days: Number($('#planDays').value) || 0,
-          maxHosts: Number($('#planHosts').value) || 5,
-          maxDevices: Number($('#planDevices').value) || 2,
+          maxHosts: Number($('#planHosts').value),
+          maxDevices: Number($('#planDevices').value),
           priceCents: Math.round((Number($('#planPrice').value) || 0) * 100),
           description: $('#planDesc').value,
           features: $('#planFeatures').value,
@@ -500,6 +545,63 @@
       }
     });
   }
+
+  /* ---------------- 邀请码 ---------------- */
+  async function loadInvites() {
+    state.invites = await api('/api/invites');
+    if (state.view === 'invites') renderInvites();
+  }
+  function inviteStatus(c) {
+    if (c.revoked) return ['已删除', 'red'];
+    if (c.used >= c.max_uses) return ['已用完', ''];
+    if (c.expires_at && Date.parse(c.expires_at) <= Date.now()) return ['已过期', 'amber'];
+    return ['可使用', 'green'];
+  }
+  function renderInvites() {
+    const q = $('#inviteSearch').value.trim().toUpperCase();
+    const rows = state.invites.filter((c) => !q || c.code.includes(q) || (c.note || '').toUpperCase().includes(q));
+    $('#inviteEmpty').hidden = rows.length > 0;
+    $('#inviteRows').innerHTML = rows.map((c) => {
+      const [label, cls] = inviteStatus(c);
+      return `<tr>
+        <td><code>${esc(c.code)}</code> <button class="copy-mini" data-inv-copy="${esc(c.code)}">复制</button></td>
+        <td class="num">${c.used} / ${c.max_uses}</td>
+        <td class="muted">${esc(fmtDay(c.expires_at))}</td>
+        <td class="muted">${esc(c.note || '—')}</td>
+        <td><span class="badge ${cls}">${label}</span></td>
+        <td class="actions">${!c.revoked ? `<button class="btn small danger" data-inv-del="${esc(c.code)}">删除</button>` : ''}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="6" class="empty">暂无邀请码</td></tr>';
+    $$('#inviteRows [data-inv-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.invCopy)));
+    $$('#inviteRows [data-inv-del]').forEach((b) => b.addEventListener('click', () => deleteInvite(b.dataset.invDel)));
+  }
+  async function deleteInvite(code) {
+    if (!confirm(`确定删除邀请码 ${code}？删除后无法再用于注册。`)) return;
+    try {
+      await api(`/api/invites/${encodeURIComponent(code)}`, { method: 'DELETE' });
+      state.invites = state.invites.filter((c) => c.code !== code);
+      renderInvites();
+      toast('邀请码已删除');
+    } catch (err) { toast(err.message, true); }
+  }
+  $('#inviteSearch').addEventListener('input', () => { if (state.view === 'invites') renderInvites(); });
+  $('#inviteForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      count: Number($('#inviteCount').value) || 1,
+      maxUses: Number($('#inviteUses').value) || 1,
+      days: Number($('#inviteDays').value) || 30,
+      note: $('#inviteNote').value
+    };
+    try {
+      const r = await api('/api/invites', { method: 'POST', body: JSON.stringify(body) });
+      $('#inviteResult').hidden = false;
+      $('#inviteResult').innerHTML = `<strong>已生成 ${r.codes.length} 个邀请码</strong><div class="list">${r.codes.map((c) => `<span class="code-chip">${esc(c)}</span>`).join('')}</div><div class="muted">有效至 ${esc(fmtDay(r.expiresAt))}</div><div style="margin-top:10px"><button class="btn small" id="copyInvites">复制全部</button></div>`;
+      $('#copyInvites').addEventListener('click', () => copyText(r.codes.join('\n')));
+      toast('邀请码已生成');
+      await loadInvites();
+    } catch (err) { toast(err.message, true); }
+  });
 
   /* ---------------- 兑换码 ---------------- */
   async function loadCodes() {

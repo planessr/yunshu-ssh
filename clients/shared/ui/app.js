@@ -254,6 +254,7 @@ function hideDesktopPages() {
 function openDesktopPage(page) {
   if (!desktopShell) return false;
   desktopPage = page;
+  document.body.classList.remove('term-focus');
   hideDesktopPages();
   const el = document.getElementById(page + 'Page');
   if (!el) return false;
@@ -279,7 +280,9 @@ function openAccountPopover() {
   if (!p) return;
   renderAccountPopover();
   p.hidden = false;
-  const r = $('#btnAccount').getBoundingClientRect();
+  const anchor = $('#termAccount') || $('#btnAccount');
+  if (!anchor) return;
+  const r = anchor.getBoundingClientRect();
   const width = p.offsetWidth || 360;
   const height = p.offsetHeight || 420;
   let left = Math.max(12, r.left);
@@ -464,7 +467,8 @@ const syncApi = {
   },
   refreshManualUI() {
     renderAccount();
-    if (mobilePage === 'account') {
+    const desktopAccount = desktopShell && desktopPage === 'account' && !$('#accountPage').hidden;
+    if (desktopAccount || mobilePage === 'account') {
       const body = $('#accountBody');
       const top = body ? body.scrollTop : 0;
       renderAccountPage();
@@ -475,11 +479,15 @@ const syncApi = {
     if (!this.usable()) { openSyncModal(); return false; }
     if (this._manualBusy) return false;
     this._manualBusy = true;
+    const started = Date.now();
     this.setManualStatus('busy');
     try {
       this.badge('busy');
       await this.pull(true);
       await this.push();
+      // 同步太快时也留出一点动画时间，避免图标一闪而过
+      const remain = 720 - (Date.now() - started);
+      if (remain > 0) await new Promise((r) => setTimeout(r, remain));
       this.badge('ok');
       this.setManualStatus('ok');
       toast('同步完成', 'ok');
@@ -1943,6 +1951,7 @@ function activateTab(sid) {
     hideDesktopPages();
     desktopPage = null;
     closeAccountPopover();
+    document.body.classList.add('term-focus');
     $('#tabs').hidden = false;
     $('#statusbar').hidden = false;
   }
@@ -1962,7 +1971,6 @@ function activateTab(sid) {
   }, 30);
   const host = state.hosts.find((h) => h.id === tab.hostId);
   if (host) setStatus(host, tab.status === 'connected' ? '已连接' : '连接中…');
-  $('#hostInfo').dataset.hostId = tab.hostId;
   if (sftp.open && sftp.mode === 'info') renderInfo(host);
 }
 
@@ -1983,6 +1991,7 @@ function closeTab(sid, keepPage) {
   updateKeybar();
   renderTabs(); renderHosts();
   if (desktopShell && tabs.size === 0) {
+    document.body.classList.remove('term-focus');
     $('#tabs').hidden = true;
     $('#statusbar').hidden = true;
     $('#welcome').hidden = false;
@@ -1991,13 +2000,31 @@ function closeTab(sid, keepPage) {
 
 function renderTabs() {
   const bar = $('#tabs');
-  const html = [...tabs.values()].map((t) => `
+  const tabsHtml = [...tabs.values()].map((t) => `
     <button class="tab ${t.sid === activeSid ? 'active' : ''} ${t.status}" data-tab="${esc(t.sid)}">
-      <span class="tab-dot"></span><span>${esc(t.name)}</span>
+      <span class="tab-dot"></span><span class="tab-name">${esc(t.name)}</span>
       <span class="tab-close" data-close="${esc(t.sid)}">✕</span>
     </button>`).join('');
   const menuBtn = '<button class="icon-btn only-mobile" id="btnMenu" title="主机列表">☰</button>';
-  bar.innerHTML = menuBtn + html;
+  if (!desktopShell) { bar.innerHTML = menuBtn + tabsHtml; return; }
+  bar.innerHTML = `
+    <button class="term-avatar" id="termAccount" title="账号">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg>
+    </button>
+    ${tabsHtml}
+    <button class="term-plus" id="termNew" title="新建主机连接">＋</button>
+    <button class="term-panel-btn" id="termPanelToggle" title="呼出悬浮菜单" aria-label="呼出悬浮菜单">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M14.5 4v16"/><path d="M17.5 8h1M17.5 12h1M17.5 16h1"/></svg>
+    </button>`;
+  const acc = $('#termAccount');
+  if (acc) acc.onclick = (e) => { e.stopPropagation(); toggleAccountPopover(); };
+  const add = $('#termNew');
+  if (add) add.onclick = () => hostModal(null);
+  const panel = $('#termPanelToggle');
+  if (panel) panel.onclick = () => {
+    if (sftp.open) { sftp.open = false; $('#sidePanel').classList.remove('open'); }
+    else togglePanel('snippets');
+  };
 }
 
 $('#tabs').addEventListener('click', (e) => {
@@ -2069,24 +2096,73 @@ function addHistory(host, command) {
   persist(); syncApi.schedule();
 }
 
-/* ------------------------------ 侧栏面板（文件 / 命令 / 信息） ------------------------------ */
-const sftp = { open: false, mode: 'files', hostId: null, path: '.', loading: false };
+/* ------------------------------ 右侧悬浮菜单（快捷指令 / 历史 / 主题 / 文件） ------------------------------ */
+const sftp = { open: false, mode: 'snippets', hostId: null, path: '.', loading: false };
+const PANEL_TITLES = { snippets: '快捷指令', history: '历史命令', theme: '主题', files: '文件上传' };
 
 function togglePanel(mode) {
   const panel = $('#sidePanel');
   if (sftp.open && sftp.mode === mode) { panel.classList.remove('open'); sftp.open = false; return; }
   if (!activeHost()) { toast('请先打开一个终端标签', 'err'); return; }
   sftp.open = true; sftp.mode = mode; panel.classList.add('open');
-  $('.panel-tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.panel === mode));
+  document.querySelectorAll('.panel-icons, .panel-tabs').forEach((group) => group.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.panel === mode)));
+  const title = $('#panelTitle'); if (title) title.textContent = PANEL_TITLES[mode] || '信息';
   $('#panelFiles').hidden = mode !== 'files';
   $('#panelSnippets').hidden = mode !== 'snippets';
   $('#panelInfo').hidden = mode !== 'info';
+  $('#panelHistory').hidden = mode !== 'history';
+  $('#panelTheme').hidden = mode !== 'theme';
   if (mode === 'files') { $('#pathInput').value = sftp.path; loadDir(sftp.path); }
   if (mode === 'snippets') renderSnippets();
   if (mode === 'info') renderInfo(activeHost());
+  if (mode === 'history') renderPanelHistory();
+  if (mode === 'theme') renderPanelTheme();
 }
 $('#btnClosePanel').onclick = () => { sftp.open = false; $('#sidePanel').classList.remove('open'); };
+$('.panel-icons').onclick = (e) => { const b = e.target.closest('button'); if (b) togglePanel(b.dataset.panel); };
 $('.panel-tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) togglePanel(b.dataset.panel); };
+$('#btnPanelRefresh').onclick = () => {
+  if (sftp.mode === 'files') loadDir(sftp.path);
+  else if (sftp.mode === 'snippets') renderSnippets();
+  else if (sftp.mode === 'history') renderPanelHistory();
+  else if (sftp.mode === 'theme') renderPanelTheme();
+  toast('已刷新');
+};
+
+function renderPanelHistory() {
+  const q = ($('#panelHistorySearch').value || '').trim().toLowerCase();
+  const rows = state.history.filter((h) => !q || String(h.command || '').toLowerCase().includes(q) || String(h.hostName || '').toLowerCase().includes(q)).slice(0, 200);
+  $('#panelHistoryList').innerHTML = rows.length ? rows.map((h) => `
+    <div class="panel-history-row" data-history-id="${esc(h.id)}">
+      <span class="fi">›</span>
+      <span class="panel-history-main"><b>${esc(h.command)}</b><span>${esc(h.hostName || '')} · ${esc(fmtTime(h.createdAt))}</span></span>
+      <button class="history-act" data-history-run="${esc(h.id)}" title="执行这条命令">↵</button>
+    </div>`).join('') : '<div class="empty-hosts">还没有历史命令，连接终端后输入命令会自动记录</div>';
+}
+$('#panelHistorySearch').addEventListener('input', renderPanelHistory);
+$('#panelHistoryList').addEventListener('click', (e) => {
+  const run = e.target.closest('[data-history-run]');
+  if (!run) return;
+  const h = state.history.find((x) => x.id === run.dataset.historyRun);
+  if (h) executeHistoryCommand(h.command);
+});
+
+function renderPanelTheme() {
+  const current = state.settings.theme || 'classic';
+  const swatches = Object.entries(TERM_THEMES).map(([key, t]) => `<button data-panel-theme="${key}" class="theme-swatch ${current === key ? 'active' : ''}" title="${t.label}" style="--sw-bg:${t.bg};--sw-fg:${t.fg}">
+      <span class="sw-bars"><i style="background:${t.bars[0]}"></i><i style="background:${t.bars[1]}"></i><i style="background:${t.bars[2]}"></i><i style="background:${t.bars[3]}"></i></span>
+      <em style="color:${t.fg}">${t.label}</em>
+    </button>`).join('');
+  $('#panelThemeList').innerHTML = `<div class="theme-picker panel-theme-picker">${swatches}</div><div class="theme-current">当前主题 · ${(TERM_THEMES[current] || TERM_THEMES.classic).label}</div>`;
+}
+$('#panelThemeList').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-panel-theme]');
+  if (!b) return;
+  state.settings.theme = b.dataset.panelTheme;
+  state.settings.textColor = '';
+  persist(); applyTermSettings(); renderPanelTheme();
+  toast('终端主题已切换');
+});
 
 async function loadDir(path) {
   const host = activeHost(); if (!host) return;
@@ -2248,9 +2324,11 @@ function addTransfer(host, t) {
   persist(); syncApi.schedule();
 }
 
+
 function renderInfo(host) {
-  if (!host) { $('#hostInfo').innerHTML = '<div class="empty-hosts">未选择主机</div>'; return; }
-  $('#hostInfo').innerHTML = `
+  if (!host) return;
+  const box = $('#hostInfo'); if (!box) return;
+  box.innerHTML = `
     <div class="info-row"><span>名称</span><span>${esc(host.name)}</span></div>
     <div class="info-row"><span>地址</span><span>${esc(host.host)}:${esc(host.port || 22)}</span></div>
     <div class="info-row"><span>用户</span><span>${esc(host.username)}</span></div>
@@ -2484,9 +2562,9 @@ function accountDisplayData() {
   const u = a.user || {};
   const username = String(u.username || cfg.username || '');
   const plan = u.plan || 'free';
-  const planName = u.planName || accountPlanLabel(plan);
-  const hostLimit = String(u.maxHosts || 5);
-  const deviceLimit = String(u.maxDevices || 2);
+  const planName = String(u.planName || accountPlanLabel(plan)).replace(/\s+/g, ' ').trim();
+  const hostLimit = String(u.maxHosts ?? 5);
+  const deviceLimit = String(u.maxDevices ?? 2);
   const hostsUsed = Math.max(Number(a.usage && a.usage.hosts) || 0, state.hosts.length);
   const devicesUsed = Math.max(1, Number(a.usage && a.usage.devices) || 0);
   return {
@@ -2533,8 +2611,8 @@ function renderAccountPage() {
     </section>
     <section class="acct-card">
       <h2 class="acct-card-title">云端用量</h2>
-      ${row('云端主机', `已用 ${a.hostsUsed} · ${a.hostLimit}`)}
-      ${row('同步设备', `${a.devicesUsed} / ${a.deviceLimit}`)}
+      ${row('云端主机', `已用 ${a.hostsUsed} · ${a.hostLimit === '0' ? '不限' : a.hostLimit}`)}
+      ${row('同步设备', `${a.devicesUsed} / ${a.deviceLimit === '0' ? '不限' : a.deviceLimit}`)}
       <button class="acct-wide" data-acct="plans">查看套餐</button>
     </section>
     <div class="acct-card acct-links">
@@ -2650,7 +2728,7 @@ async function loadPlanMall(currentId, account) {
       return `<div class="mall-card ${current ? 'current' : ''}">
         <div class="mall-head"><div><b>${esc(p.name)}</b><span class="mall-id">${esc(p.id)}</span></div><span class="mall-badge">${current ? '当前套餐' : (p.priceCents ? '¥' + (p.priceCents / 100).toFixed(2) : '兑换码开通')}</span></div>
         <div class="mall-desc">${esc(p.description || '')}</div>
-        <div class="mall-meta"><span>${p.maxHosts} 台主机</span><span>${p.maxDevices} 台设备</span><span>${p.days ? p.days + ' 天' : '长期'}</span></div>
+        <div class="mall-meta"><span>${Number(p.maxHosts) === 0 ? '主机不限' : p.maxHosts + ' 台主机'}</span><span>${Number(p.maxDevices) === 0 ? '设备不限' : p.maxDevices + ' 台设备'}</span><span>${p.days ? p.days + ' 天' : '长期'}</span></div>
         ${p.features ? `<div class="mall-feature">${esc(p.features)}</div>` : ''}
       </div>`;
     }).join('') || '<div class="mall-loading">暂无可用套餐</div>';
@@ -2663,13 +2741,21 @@ async function loadPlanMall(currentId, account) {
 }
 
 function deviceTitle(d) {
-  if (d.name) return d.name;
-  const p = String(d.platform || '').replace(/^client:/, '');
-  if (/android/i.test(p)) return '安卓设备';
-  if (/win/i.test(p)) return 'Windows 客户端';
-  if (/mac/i.test(p)) return 'macOS 客户端';
-  if (/ios/i.test(p)) return 'iPhone';
-  return '未命名设备';
+  const platform = String(d.platform || '').replace(/^client:/, '');
+  const raw = String(d.name || '').trim();
+  const looksLikeUA = /Mozilla\/|AppleWebKit|Chrome\//i.test(raw) || raw.length > 48;
+  if (raw && !looksLikeUA) return raw;
+  const text = raw || platform;
+  if (/iPhone|iPad/i.test(text)) return 'iPhone · 浏览器';
+  if (/XiaoMi|MiuiBrowser|25098PN5AC/i.test(text)) return '小米手机 · 浏览器';
+  if (/android/i.test(text)) return '安卓设备 · 浏览器';
+  if (/windows/i.test(text)) return 'Windows 设备 · 浏览器';
+  if (/macintosh|mac os/i.test(text)) return 'Mac · 浏览器';
+  if (/android/i.test(platform)) return '安卓设备';
+  if (/win/i.test(platform)) return 'Windows 客户端';
+  if (/mac/i.test(platform)) return 'macOS 客户端';
+  if (/ios/i.test(platform)) return 'iPhone';
+  return raw ? raw.slice(0, 32) + (raw.length > 32 ? '…' : '') : '未命名设备';
 }
 
 async function loadAccountDevices() {
@@ -2860,9 +2946,10 @@ function showHomeView(view) {
     hideDesktopPages();
     desktopPage = null;
     closeAccountPopover();
+    document.body.classList.remove('term-focus');
     for (const t of tabs.values()) t.wrap.classList.add('hidden');
     $('#statusbar').hidden = true;
-    $('#tabs').hidden = tabs.size === 0;
+    $('#tabs').hidden = true;
   }
   activeFilter = '';
   $('#search').value = '';

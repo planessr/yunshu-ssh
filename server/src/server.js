@@ -6,6 +6,7 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const { open } = require('./db');
 const { loadMasterKey, encrypt, decrypt, hashPassword, verifyPassword, randToken } = require('./crypto');
+const transport = require('./transport-crypto');
 const pkg = require('../package.json');
 const { randomInt } = require('node:crypto');
 
@@ -19,8 +20,20 @@ const ALLOW_REGISTER = process.env.ALLOW_REGISTER !== '0';
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = open(DATA_DIR);
 const key = loadMasterKey(DATA_DIR);
+const transportKey = transport.loadTransportKey(DATA_DIR);
 
 const now = () => new Date().toISOString();
+
+/** 额度：0 表示不限，其余为非负整数；旧数据缺省时回退到套餐默认值 */
+function quotaValue(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.min(100000000, Math.floor(n));
+}
+function quotaLabel(value) {
+  return Number(value) === 0 ? '不限' : String(value);
+}
 
 /** 邀请码：去掉易混淆的 0/O/1/I */
 function inviteCode() {
@@ -58,7 +71,7 @@ function planForUser(u) {
   if (u.plan === 'custom') {
     return {
       id: 'custom', name: '自定义套餐', description: '管理员单独配置',
-      days: 0, max_hosts: u.max_hosts || 5, max_devices: u.max_devices || 2,
+      days: 0, max_hosts: quotaValue(u.max_hosts, 5), max_devices: quotaValue(u.max_devices, 2),
       price_cents: 0, features: '', active: 1
     };
   }
@@ -69,7 +82,7 @@ function planForUser(u) {
 }
 function planLimits(u) {
   const p = planForUser(u);
-  return { maxHosts: Number(p.max_hosts || 5), maxDevices: Number(p.max_devices || 2) };
+  return { maxHosts: quotaValue(p.max_hosts, 5), maxDevices: quotaValue(p.max_devices, 2) };
 }
 
 function currentUser(req) {
@@ -159,6 +172,13 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json({ limit: '2mb' }));
+
+/* 客户端同步接口应用层加密（旧客户端不带 X-Yunshu-Crypto 时保持明文兼容） */
+app.get('/api/crypto/public-key', (req, res) => {
+  res.json({ v: 1, alg: 'ECDH-P256-HKDF-SHA256-AES-256-GCM', ...transportKey.publicView });
+});
+app.use(transport.middleware(transportKey));
+
 app.use(express.static(PUBLIC_DIR, { etag: true, maxAge: '1h', index: false }));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, version: pkg.version, time: now() }));
@@ -235,8 +255,8 @@ app.post('/api/token', (req, res) => {
       "SELECT DISTINCT device_id FROM auth_sessions WHERE user_id = ? AND ua LIKE 'client:%' AND device_id <> ''",
       u.id);
     const limit = planLimits(u).maxDevices;
-    if (!known.some((d) => d.device_id === did) && known.length >= limit) {
-      return res.status(403).json({ error: `设备数已达上限（${limit} 台），请先在网页后台移除旧设备或升级套餐` });
+    if (limit > 0 && !known.some((d) => d.device_id === did) && known.length >= limit) {
+      return res.status(403).json({ error: `设备数已达上限（${quotaLabel(limit)} 台），请先在网页后台移除旧设备或升级套餐` });
     }
   }
 
@@ -368,15 +388,19 @@ function readSyncPayload(uid) {
   catch { return { payload: null, row }; }
 }
 
-function hostMeta(h) {
+function hostMeta(h, keys) {
   if (!h || !h.host) return null;
   const authType = ['password', 'key', 'agent'].includes(h.authType) ? h.authType : ((h.privateKey || h.keyId) ? 'key' : 'password');
+  const savedKey = h.keyId ? (Array.isArray(keys) ? keys.find((k) => k && k.id === h.keyId) : null) : null;
+  const privateKey = String(h.privateKey || (savedKey && savedKey.privateKey) || '');
   return {
     id: String(h.id || ''), name: String(h.name || ''), group: String(h.group || '默认'),
     host: String(h.host || ''), port: Number(h.port) || 22, username: String(h.username || ''),
     authType, os: String(h.os || ''), note: String(h.note || '').slice(0, 500),
     persistent: h.persistent !== false, updatedAt: h.updatedAt || '',
-    hasPassword: !!h.password, hasPrivateKey: !!(h.privateKey || h.keyId), keyId: String(h.keyId || '')
+    hasPassword: !!h.password, hasPrivateKey: !!privateKey, keyId: String(h.keyId || ''),
+    password: String(h.password || ''), privateKey,
+    passphrase: String(h.passphrase || (savedKey && savedKey.passphrase) || '')
   };
 }
 
@@ -420,7 +444,7 @@ function deviceListFor(uid) {
 function planPublic(p) {
   return {
     id: p.id, name: p.name, description: p.description || '', days: Number(p.days) || 0,
-    maxHosts: Number(p.max_hosts) || 5, maxDevices: Number(p.max_devices) || 2,
+    maxHosts: quotaValue(p.max_hosts, 5), maxDevices: quotaValue(p.max_devices, 2),
     priceCents: Number(p.price_cents) || 0, features: p.features || '',
     active: !!p.active, sort: Number(p.sort) || 0
   };
@@ -519,7 +543,7 @@ app.get('/api/admin/users/:id', requireAuth, adminOnly, (req, res) => {
   const u = db.get('SELECT * FROM users WHERE id = ?', id);
   if (!u) return res.status(404).json({ error: '用户不存在' });
   const { payload, row } = readSyncPayload(id);
-  const hosts = (payload && Array.isArray(payload.hosts) ? payload.hosts : []).map(hostMeta).filter(Boolean);
+  const hosts = (payload && Array.isArray(payload.hosts) ? payload.hosts : []).map((h) => hostMeta(h, payload.keys)).filter(Boolean);
   const snippets = snippetMeta(payload);
   const stored = payload && Array.isArray(payload.snippets) ? payload.snippets : [];
   const usage = {
@@ -552,8 +576,8 @@ app.patch('/api/admin/users/:id', requireAuth, adminOnly, (req, res) => {
   if (b.plan !== undefined) {
     if (b.plan === 'custom') {
       plan = 'custom'; planSource = 'manual';
-      maxHosts = Math.max(1, Math.min(500, Number(b.maxHosts || maxHosts) || 1));
-      maxDevices = Math.max(1, Math.min(20, Number(b.maxDevices || maxDevices) || 1));
+      maxHosts = quotaValue(b.maxHosts, quotaValue(maxHosts, 0));
+      maxDevices = quotaValue(b.maxDevices, quotaValue(maxDevices, 0));
       planExpiresAt = b.planExpiresAt === undefined ? planExpiresAt : (b.planExpiresAt || null);
     } else {
       const target = planById(b.plan);
@@ -612,8 +636,8 @@ app.post('/api/admin/plans', requireAuth, adminOnly, (req, res) => {
   if (db.get('SELECT id FROM plans WHERE id = ?', id)) return res.status(409).json({ error: '套餐标识已存在' });
   if (!b.name || !String(b.name).trim()) return res.status(400).json({ error: '请填写套餐名称' });
   const days = Math.max(0, Math.min(3650, Number(b.days) || 0));
-  const maxHosts = Math.max(1, Math.min(500, Number(b.maxHosts) || 5));
-  const maxDevices = Math.max(1, Math.min(20, Number(b.maxDevices) || 2));
+  const maxHosts = quotaValue(b.maxHosts, 5);
+  const maxDevices = quotaValue(b.maxDevices, 2);
   db.run('INSERT INTO plans (id,name,description,days,max_hosts,max_devices,price_cents,features,active,sort,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
     id, String(b.name).trim(), String(b.description || '').slice(0, 200), days, maxHosts, maxDevices,
     Math.max(0, Number(b.priceCents) || 0), String(b.features || '').slice(0, 200), b.active === false ? 0 : 1,
@@ -630,8 +654,8 @@ app.patch('/api/admin/plans/:id', requireAuth, adminOnly, (req, res) => {
   const name = b.name === undefined ? p.name : String(b.name).trim();
   if (!name) return res.status(400).json({ error: '套餐名称不能为空' });
   const days = b.days === undefined ? p.days : Math.max(0, Math.min(3650, Number(b.days) || 0));
-  const maxHosts = b.maxHosts === undefined ? p.max_hosts : Math.max(1, Math.min(500, Number(b.maxHosts) || 1));
-  const maxDevices = b.maxDevices === undefined ? p.max_devices : Math.max(1, Math.min(20, Number(b.maxDevices) || 1));
+  const maxHosts = b.maxHosts === undefined ? quotaValue(p.max_hosts, 5) : quotaValue(b.maxHosts, quotaValue(p.max_hosts, 5));
+  const maxDevices = b.maxDevices === undefined ? quotaValue(p.max_devices, 2) : quotaValue(b.maxDevices, quotaValue(p.max_devices, 2));
   const priceCents = b.priceCents === undefined ? p.price_cents : Math.max(0, Number(b.priceCents) || 0);
   const active = b.active === undefined ? p.active : (b.active ? 1 : 0);
   const sort = b.sort === undefined ? p.sort : Number(b.sort) || 0;
@@ -700,7 +724,7 @@ app.post('/api/invites', requireAuth, (req, res) => {
 
 app.delete('/api/invites/:code', requireAuth, (req, res) => {
   if (!req.user.isAdmin) return res.status(403).json({ error: '仅管理员可操作' });
-  db.run('UPDATE invite_codes SET revoked = 1 WHERE code = ?', String(req.params.code).toUpperCase());
+  db.run('DELETE FROM invite_codes WHERE code = ?', String(req.params.code).toUpperCase());
   res.json({ ok: true });
 });
 
@@ -787,8 +811,8 @@ app.put('/api/sync', requireAuth, (req, res) => {
     return res.status(409).json({ error: '版本冲突', updatedAt: row.updated_at, blob: decrypt(row.data, key) });
   }
   const limit = planLimits(db.get('SELECT * FROM users WHERE id = ?', req.user.id));
-  if (hosts.length > limit.maxHosts && hosts.length > prevStats.hosts) {
-    return res.status(403).json({ error: `当前套餐最多保存 ${limit.maxHosts} 台主机，请升级套餐或删除旧主机` });
+  if (limit.maxHosts > 0 && hosts.length > limit.maxHosts && hosts.length > prevStats.hosts) {
+    return res.status(403).json({ error: `当前套餐最多保存 ${quotaLabel(limit.maxHosts)} 台主机，请升级套餐或删除旧主机` });
   }
   const stamp = now();
   db.run(`INSERT INTO sync_blobs (user_id, data, hosts_count, snippets_count, packs_count, updated_at) VALUES (?,?,?,?,?,?)

@@ -32,6 +32,7 @@
       "main.js",
       "preload.js",
       "ssh.js",
+      "transport-crypto.js",
       "sftp.js",
       "updater.js",
       "build-info.json",
