@@ -2047,8 +2047,9 @@ async function connectHost(host, opts) {
   };
   const copyAllTerm = () => {
     term.selectAll();
-    const all = term.getSelection();
+    const raw = term.getSelection();
     term.clearSelection();
+    const all = String(raw || '').replace(/[ \t]+$/gm, '').replace(/\n+$/, '');
     if (!all) return toast('终端没有可复制的内容', 'err');
     native.clipboardWrite(all);
     toast('已复制全部', 'ok');
