@@ -1453,7 +1453,7 @@ function runBatchCommands(entries, hosts) {
       <button class="batch-open" data-batch-open="${esc(host.id)}" hidden>打开</button>
     </div>`).join('');
   const close = openModal(`<h2>批量执行中</h2>
-    <div class="sub">${entries.length} 条指令 · ${hosts.length} 台主机。指令按顺序发送，结果请在对应终端查看。</div>
+    <div class="sub" id="batchRunSub">${entries.length} 条指令 · ${hosts.length} 台主机。指令按顺序发送，结果请在对应终端查看。</div>
     <div class="batch-run-list">${rows}</div>
     <div class="batch-run-summary" id="batchRunSummary">准备连接…</div>
     <div class="modal-actions"><button class="ghost" id="batchStop">停止</button><button class="primary" id="batchDone" hidden>完成</button></div>`,
@@ -1529,6 +1529,8 @@ function runBatchCommands(entries, hosts) {
     $('#batchDone').hidden = false;
     const summary = $('#batchRunSummary');
     if (summary) summary.textContent = `${job.stop ? '已停止' : '完成'}：${okHosts} 台完成，${failed} 台失败，共 ${sentTotal} 条指令。`;
+    const sub = $('#batchRunSub');
+    if (sub) sub.textContent = job.stop ? '任务已停止，已经发送的指令不会撤回。' : '指令已发送，结果请在对应终端查看。';
     if (document.querySelector('#modalBox h2')) document.querySelector('#modalBox h2').textContent = job.stop ? '批量执行已停止' : '批量执行完成';
   }, 80);
 }
