@@ -165,7 +165,7 @@ jobs:
           cp server/scripts/install.sh out/install.sh
           cd out
           sha256sum * > "SHA256SUMS-${RELEASE_VERSION}.txt"
-          NOTES="$(gh release view "$RELEASE_TAG" --json body --jq '.body' | awk '/^## 资产/{exit} {print}')"
+          NOTES="$(git log -1 --pretty=%b)"
           VERSION="$RELEASE_VERSION" RUN="$GITHUB_RUN_NUMBER" REPO="$GITHUB_REPOSITORY" TAG="$RELEASE_TAG" NOTES="$NOTES" OLD_MANIFEST="../old/update.json" node ../scripts/make-update-json.js
           ls -lh
       - name: Upload every build to the existing release

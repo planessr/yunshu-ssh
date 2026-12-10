@@ -58,7 +58,7 @@ history = history
   .filter((x) => { const b = Number(x.build); if (seen.has(b)) return false; seen.add(b); return true; })
   .slice(0, 5);
 const current = { version, build: run, commit, commitMessage, notes, publishedAt: now };
-const fullHistory = [current, ...history].slice(0, 6);
+const fullHistory = [current];
 
 const manifest = {
   version,

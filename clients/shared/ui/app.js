@@ -2071,7 +2071,7 @@ async function connectHost(host, opts) {
   let termSelecting = false, termSelLayer = null, termSelPaint = null, termSelTouch = null;
   let termSelBar = null, termSelHostbar = null;
   let termSelCount = null, termSelCopy = null;
-  let termLoupe = null, termLoupeClone = null, termLoupeMarker = null, termLoupeRect = null;
+  let termLoupe = null, termLoupeCanvas = null, termLoupeCtx = null, termLoupeHead = null;
   let termSelAnchor = null, termSelFocus = null, termSelDragging = false;
   const termSelScreen = () => wrap.querySelector('.xterm-screen');
   const termRowEls = () => {
@@ -2179,59 +2179,101 @@ async function connectHost(host, opts) {
   };
   const destroyLoupe = () => {
     if (termLoupe) { termLoupe.remove(); termLoupe = null; }
-    termLoupeClone = termLoupeMarker = null;
-    termLoupeRect = null;
+    termLoupeCanvas = termLoupeCtx = termLoupeHead = null;
   };
   const updateLoupe = (x, y, p) => {
     if (!p) return destroyLoupe();
-    if (!termLoupe) {
-      const screen = termSelScreen();
-      if (!screen) return;
-      termLoupeRect = screen.getBoundingClientRect();
-      termLoupe = document.createElement('div');
-      termLoupe.className = 'term-loupe';
-      termLoupe.innerHTML = '<div class="term-loupe-canvas"></div>';
-      document.body.appendChild(termLoupe);
-      const canvas = termLoupe.querySelector('.term-loupe-canvas');
-      const clone = screen.cloneNode(true);
-      clone.removeAttribute('id');
-      clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
-      clone.classList.add('term-loupe-clone');
-      clone.style.width = termLoupeRect.width + 'px';
-      clone.style.height = termLoupeRect.height + 'px';
-      const marker = document.createElement('div');
-      marker.className = 'term-loupe-cell';
-      clone.appendChild(marker);
-      canvas.appendChild(clone);
-      termLoupeClone = clone;
-      termLoupeMarker = marker;
-    }
-    if (!termLoupeClone || !termLoupeMarker || !termLoupeRect) return;
-    const w = 132, h = 132, scale = 1.35;
-    const vw = document.documentElement.clientWidth || window.innerWidth;
-    const vh = document.documentElement.clientHeight || window.innerHeight;
-    const left = Math.min(Math.max(8, x - w / 2), Math.max(8, vw - w - 8));
-    let top = y - h - 22;
-    let below = false;
-    if (top < 8) { top = y + 22; below = true; }
-    top = Math.min(top, Math.max(8, vh - h - 8));
-    termLoupe.style.left = left + 'px';
-    termLoupe.style.top = top + 'px';
-    termLoupe.style.setProperty('--tail-x', Math.min(Math.max(14, x - left), w - 14) + 'px');
-    termLoupe.classList.toggle('below', below);
+    const screen = termSelScreen();
+    if (!screen) return;
+    const sr = screen.getBoundingClientRect();
     const rowEls = termRowEls();
     const localRow = p.row - term.buffer.active.viewportY;
     const rowRect = rowEls[localRow] ? rowEls[localRow].getBoundingClientRect() : null;
-    if (!rowRect) return;
-    const cellW = termLoupeRect.width / term.cols;
+    if (!rowRect || !term.cols) return;
+    const cellW = sr.width / term.cols;
     const cellH = rowRect.height;
-    const sourceX = (p.col + 0.5) * cellW;
-    const sourceY = (rowRect.top - termLoupeRect.top) + cellH / 2;
-    termLoupeMarker.style.left = (p.col * cellW) + 'px';
-    termLoupeMarker.style.top = (rowRect.top - termLoupeRect.top) + 'px';
-    termLoupeMarker.style.width = cellW + 'px';
-    termLoupeMarker.style.height = cellH + 'px';
-    termLoupeClone.style.transform = `translate(${w / 2}px, ${h / 2}px) scale(${scale}) translate(${-sourceX}px, ${-sourceY}px)`;
+    const W = 236, H = 112, HEAD = 20;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (!termLoupe) {
+      termLoupe = document.createElement('div');
+      termLoupe.className = 'term-loupe';
+      termLoupe.innerHTML = '<div class="term-loupe-head"><i></i><span></span></div><canvas class="term-loupe-canvas"></canvas>';
+      document.body.appendChild(termLoupe);
+      termLoupeHead = termLoupe.querySelector('.term-loupe-head span');
+      termLoupeCanvas = termLoupe.querySelector('.term-loupe-canvas');
+      termLoupeCanvas.width = W * dpr;
+      termLoupeCanvas.height = (H - HEAD) * dpr;
+      termLoupeCtx = termLoupeCanvas.getContext('2d');
+    }
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    const left = Math.min(Math.max(8, x - W / 2), Math.max(8, vw - W - 8));
+    let top = y - H - 18;
+    let below = false;
+    if (top < 8) { top = y + 22; below = true; }
+    top = Math.min(top, Math.max(8, vh - H - 8));
+    termLoupe.style.left = left + 'px';
+    termLoupe.style.top = top + 'px';
+    termLoupe.style.setProperty('--tail-x', Math.min(Math.max(14, x - left), W - 14) + 'px');
+    termLoupe.classList.toggle('below', below);
+    termLoupe.dataset.row = p.row;
+    termLoupe.dataset.col = p.col;
+    termLoupeHead.textContent = `行 ${p.row + 1} · 列 ${p.col + 1}`;
+
+    const cw = W - 24, ch = H - HEAD;
+    const rowH = Math.max(13, cellH * 1.36);
+    const colW = Math.max(8, cellW * 1.36);
+    const visRows = Math.max(1, Math.floor(ch / rowH));
+    const visCols = Math.max(8, Math.floor(cw / colW));
+    const startRow = Math.max(0, Math.min(localRow - Math.floor(visRows / 2), Math.max(0, rowEls.length - visRows)));
+    const startCol = Math.max(0, Math.min(p.col - Math.floor(visCols / 2), Math.max(0, term.cols - visCols)));
+    const curRow = localRow - startRow;
+    const curCol = p.col - startCol;
+    const cellX = 12 + curCol * colW;
+    const cellY = ch / 2 - rowH / 2;
+
+    const ctx = termLoupeCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, ch);
+    ctx.font = `${Math.round(rowH * 0.94)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    for (let r = 0; r < visRows; r++) {
+      const line = term.buffer.active.getLine(p.row - localRow + startRow + r);
+      if (!line) continue;
+      const rowY = ch / 2 + (r - curRow) * rowH;
+      if (rowY < -rowH || rowY > ch + rowH) continue;
+      for (let c = 0; c < visCols; c++) {
+        const col = startCol + c;
+        if (col >= term.cols) break;
+        const cell = line.getCell(col);
+        if (!cell) continue;
+        const width = cell.getWidth();
+        if (width === 0) continue;
+        let chars = cell.getChars();
+        if (!chars) chars = ' ';
+        const x = 12 + c * colW;
+        const isCurrent = r === curRow && col === p.col;
+        ctx.fillStyle = isCurrent ? '#f2fff9' : '#cfe9db';
+        ctx.fillText(chars, x, rowY);
+        if (width === 2) c++;
+      }
+    }
+
+    const curLine = term.buffer.active.getLine(p.row);
+    const curCell = curLine && curLine.getCell(p.col);
+    const curW = Math.max(1, (curCell && curCell.getWidth()) || 1) * colW;
+    ctx.fillStyle = 'rgba(61, 220, 151, .30)';
+    ctx.fillRect(cellX, cellY, curW - 1, rowH);
+    ctx.strokeStyle = '#7df0bd';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cellX + .75, cellY + .75, curW - 2.5, rowH - 1.5);
+    // 当前字符若被高亮底色盖住，补画一次
+    if (curCell && curCell.getChars()) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(curCell.getChars(), cellX, cellY + rowH / 2);
+    }
   };
   const stopTermSelect = () => {
     termSelecting = false;

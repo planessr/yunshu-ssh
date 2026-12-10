@@ -1828,40 +1828,45 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
 .term-select-copy:active { background: #53e7a7 !important; }
 .term-select-copy:disabled { opacity: .35; box-shadow: none; }
 
-/* 拖动选字时的放大镜：真实终端画面放大，绿色框标出落点 */
+/* 拖动选字时的放大镜：按行号/列号重绘，绿色单元格精确标出落点 */
 .term-loupe {
-  position: fixed; z-index: 95; width: 132px; height: 132px;
-  border-radius: 50%; background: radial-gradient(circle at 34% 22%, #12241b 0%, #07100c 64%);
-  border: 1.5px solid rgba(61, 220, 151, .72);
-  animation: termLoupePop .12s ease-out;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, .62), 0 0 0 4px rgba(61, 220, 151, .08), inset 0 0 24px rgba(0, 0, 0, .5);
+  position: fixed; z-index: 95; width: 236px; height: 112px;
+  border-radius: 16px; background: #07100c;
+  border: 1px solid rgba(61, 220, 151, .58);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, .62), 0 0 0 3px rgba(61, 220, 151, .07);
+  animation: termLoupePop .14s cubic-bezier(.2, .9, .3, 1.15);
+  transform-origin: 50% 100%;
   pointer-events: none;
 }
-@keyframes termLoupePop { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: scale(1); } }
+@keyframes termLoupePop {
+  from { opacity: 0; transform: scale(.86); }
+  to { opacity: 1; transform: scale(1); }
+}
 .term-loupe::after {
   content: ''; position: absolute; bottom: -8px; left: var(--tail-x, 50%);
   transform: translateX(-50%);
-  border-left: 8px solid transparent; border-right: 8px solid transparent;
-  border-top: 8px solid #1a3a2d;
+  border-left: 7px solid transparent; border-right: 7px solid transparent;
+  border-top: 8px solid #24483a;
 }
 .term-loupe.below::after {
-  bottom: auto; top: -8px;
-  border-top: 0; border-bottom: 8px solid #1a3a2d;
+  bottom: auto; top: -8px; transform-origin: 50% 0;
+  border-top: 0; border-bottom: 8px solid #24483a;
+}
+.term-loupe-head {
+  position: absolute; left: 0; right: 0; top: 0; height: 20px;
+  display: flex; align-items: center; gap: 6px; padding: 0 12px;
+  border-bottom: 1px solid #173026; border-radius: 15px 15px 0 0;
+  background: linear-gradient(180deg, #102119 0%, #0a1511 100%);
+  color: #8fb7a5; font-size: 10.5px; letter-spacing: .3px; white-space: nowrap;
+}
+.term-loupe-head i {
+  width: 5px; height: 5px; flex: 0 0 5px; border-radius: 50%;
+  background: #3ddc97; box-shadow: 0 0 7px rgba(61, 220, 151, .8);
 }
 .term-loupe-canvas {
-  position: absolute; inset: 0; overflow: hidden; border-radius: 50%;
-}
-.term-loupe-canvas::before, .term-loupe-canvas::after {
-  content: ''; position: absolute; top: 0; bottom: 0; width: 26px; z-index: 7; pointer-events: none;
-}
-.term-loupe-canvas::before { left: 0; background: linear-gradient(90deg, #07100c 0%, rgba(7, 16, 12, 0) 100%); }
-.term-loupe-canvas::after { right: 0; background: linear-gradient(270deg, #07100c 0%, rgba(7, 16, 12, 0) 100%); }
-.term-loupe-clone {
-  position: absolute; left: 0; top: 0; transform-origin: 0 0;
-  pointer-events: none;
-}
-.term-loupe-cell {
-  position: absolute; z-index: 6; border: 1px solid rgba(125, 240, 189, .95);
-  background: rgba(61, 220, 151, .34); border-radius: 1px;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
+  position: absolute; left: 0; top: 20px; width: 236px; height: 92px;
+  display: block; border-radius: 0 0 15px 15px;
+  background: #07100c;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
 }
