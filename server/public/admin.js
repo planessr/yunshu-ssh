@@ -99,8 +99,14 @@
   function statusBadge(disabled) {
     return disabled ? '<span class="badge red">已停用</span>' : '<span class="badge green">正常</span>';
   }
-  function avatar(name) {
-    return `<span class="avatar">${esc(String(name || '?').slice(0, 1).toUpperCase())}</span>`;
+  function avatar(user) {
+    const u = typeof user === 'string' ? { username: user } : (user || {});
+    const name = String(u.username || '?');
+    const src = String(u.avatar || '');
+    if (/^data:image\/(?:png|jpe?g|webp);base64,/i.test(src)) {
+      return `<span class="avatar has-img"><img src="${esc(src)}" alt="" draggable="false"></span>`;
+    }
+    return `<span class="avatar">${esc(name.slice(0, 1).toUpperCase())}</span>`;
   }
   function usageText(u) {
     return `主机 ${u.hosts} · 指令 ${u.snippets} · 包 ${u.packs}`;
@@ -236,7 +242,7 @@
       const recent = [...users].sort((a, b) => b.id - a.id).slice(0, 6);
       $('#recentUsers').innerHTML = recent.map((u) => `
         <div class="recent-row" data-uid="${u.id}">
-          <div class="recent-user">${avatar(u.username)}<div><div class="uname">${esc(u.username)}</div><span class="usub">${esc(u.nickname || '未设置昵称')} · ID ${u.id}</span></div></div>
+          <div class="recent-user">${avatar(u)}<div><div class="uname">${esc(u.username)}</div><span class="usub">${esc(u.nickname || '未设置昵称')} · ID ${u.id}</span></div></div>
           <div>${badgePlan(u.planName, u.plan, u.effectivePlan)}</div>
           <div class="muted">${u.planExpiresAt ? esc(fromNow(u.planExpiresAt)) : '长期'}</div>
           <div>${statusBadge(u.disabled)}</div>
@@ -256,7 +262,7 @@
     $('#userEmpty').hidden = rows.length > 0;
     $('#userRows').innerHTML = rows.map((u) => `
       <tr>
-        <td><div class="recent-user">${avatar(u.username)}<div><div class="uname">${esc(u.username)}</div><span class="usub">${esc(u.nickname || '未设置昵称')} · ID ${u.id}</span></div></div></td>
+        <td><div class="recent-user">${avatar(u)}<div><div class="uname">${esc(u.username)}</div><span class="usub">${esc(u.nickname || '未设置昵称')} · ID ${u.id}</span></div></div></td>
         <td>${badgePlan(u.planName, u.plan, u.effectivePlan)}</td>
         <td class="muted">${u.planExpiresAt ? `${esc(fmtDay(u.planExpiresAt))}<br><small>${esc(fromNow(u.planExpiresAt))}</small>` : (u.plan === 'free' ? '长期 / Free' : '长期')}</td>
         <td class="num">${u.usage.devices} 台${u.onlineDevices ? ` · <span class="badge green">${u.onlineDevices} 在线</span>` : ''}</td>
@@ -315,7 +321,7 @@
       <button class="btn ghost" id="resetPassword">重置密码</button>`;
     $('#userDetail').innerHTML = `
       <div class="detail-hero">
-        ${avatar(u.username)}
+        ${avatar(u)}
         <div><h2>${esc(u.username)}</h2><p>${esc(u.nickname || '未设置昵称')} · ID ${u.id} · ${esc(fmtDate(u.createdAt))} 创建</p></div>
         <div class="spacer"></div>
         <div>${badgePlan(u.planName, u.plan, u.effectivePlan)} ${statusBadge(u.disabled)}</div>
