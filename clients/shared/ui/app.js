@@ -112,6 +112,20 @@ function persist(immediate) {
 }
 const uid = () => 'h_' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 const nowIso = () => new Date().toISOString();
+const hexToRgba = (hex, alpha = 1) => {
+  const h = String(hex || '#3ddc97').replace('#', '');
+  const v = h.length === 3 ? h.split('').map((x) => x + x).join('') : h;
+  const n = parseInt(v, 16);
+  if (Number.isNaN(n)) return `rgba(61,220,151,${alpha})`;
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+};
+const isLightColor = (hex) => {
+  const h = String(hex || '#000000').replace('#', '');
+  const v = h.length === 3 ? h.split('').map((x) => x + x).join('') : h;
+  const n = parseInt(v, 16);
+  if (Number.isNaN(n)) return false;
+  return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 150;
+};
 const TERM_THEMES = {
   classic: { label: '经典黑绿', bg: '#05080b', fg: '#d7e2ea', cursor: '#3ddc97', selection: '#1f3a2e', bars: ['#3ddc97','#58a6ff','#e3b341','#ff7b72'] },
   abyss: {
@@ -2068,11 +2082,11 @@ async function connectHost(host, opts) {
 
   // 安卓 WebView 里 xterm 自己的选区既不一定产生，也不一定画得出来。
   // 选字模式改为独立覆盖层：拖动时自己画高亮，松手只保留选区，点「复制」才写剪贴板。
-  let termSelecting = false, termSelLayer = null, termSelPaint = null, termSelTouch = null;
+  let termSelecting = false, termSelLayer = null, termSelPaint = null, termSelTouch = null, termSelHandleStart = null, termSelHandleEnd = null;
   let termSelBar = null, termSelHostbar = null;
   let termSelCount = null, termSelRange = null, termSelCopy = null;
-  let termLoupe = null, termLoupeCanvas = null, termLoupeCtx = null, termLoupeHead = null;
-  let termSelAnchor = null, termSelFocus = null, termSelDragging = false;
+  let termLoupe = null, termLoupeCanvas = null, termLoupeCtx = null;
+  let termSelAnchor = null, termSelFocus = null, termSelDragging = false, termSelAdjust = null;
   const termSelScreen = () => wrap.querySelector('.xterm-screen');
   const termRowEls = () => {
     const screen = termSelScreen();
@@ -2135,7 +2149,11 @@ async function connectHost(host, opts) {
     termSelPaint.innerHTML = '';
     const range = normalizeRange(termSelAnchor, termSelFocus);
     const screen = termSelScreen();
-    if (!range || !screen || !term.cols || !term.rows) return;
+    if (!range || !screen || !term.cols || !term.rows) {
+      if (termSelHandleStart) termSelHandleStart.style.display = 'none';
+      if (termSelHandleEnd) termSelHandleEnd.style.display = 'none';
+      return;
+    }
     const sr = screen.getBoundingClientRect();
     const wr = wrap.getBoundingClientRect();
     const rowEls = termRowEls();
@@ -2162,33 +2180,39 @@ async function connectHost(host, opts) {
       block.style.top = (rowRect.top - wr.top) + 'px';
       block.style.width = ((to - from + 1) * cellW) + 'px';
       block.style.height = rowRect.height + 'px';
+      block.style.background = 'var(--sel-fill, rgba(61,220,151,.27))';
+      if (row === range.start.row) block.style.borderTop = '1px solid var(--sel-line, rgba(125,240,189,.55))';
+      if (row === range.end.row) block.style.borderBottom = '1px solid var(--sel-line, rgba(125,240,189,.55))';
       termSelPaint.appendChild(block);
     }
-    const handle = (point, kind, edge) => {
-      if (!point || point.row < first || point.row > last) return;
+    const placeHandle = (el, point, kind, edge) => {
+      if (!el) return;
+      if (!point || point.row < first || point.row > last) { el.style.display = 'none'; return; }
       const rowEl = rowEls[point.row - viewportY];
-      if (!rowEl) return;
+      if (!rowEl) { el.style.display = 'none'; return; }
       const rowRect = rowEl.getBoundingClientRect();
       const line = bufferLine(point.row);
       const maxCol = line ? Math.max(0, line.length - 1) : term.cols - 1;
       const col = Math.max(0, Math.min(point.col, maxCol));
-      const style = state.settings.cursorStyle || 'block';
-      const el = document.createElement('div');
-      el.className = 'term-select-handle ' + kind + ' ' + style;
-      el.style.left = (sr.left - wr.left + (edge === 'right' ? col + 1 : col) * cellW) + 'px';
-      if (style === 'underline') {
-        el.style.top = (rowRect.bottom - wr.top - 2) + 'px';
-        el.style.width = '14px';
+      let centerY = rowRect.top - wr.top + rowRect.height / 2;
+      let inside = false;
+      if (kind === 'start') {
+        centerY = rowRect.top - wr.top - 10;
+        if (centerY < 12) { centerY = rowRect.top - wr.top + rowRect.height / 2; inside = true; }
       } else {
-        el.style.top = (rowRect.top - wr.top) + 'px';
-        el.style.height = rowRect.height + 'px';
-        el.style.width = style === 'block' ? '6px' : '2px';
+        centerY = rowRect.bottom - wr.top + 10;
+        if (centerY > wr.height - 12) { centerY = rowRect.top - wr.top + rowRect.height / 2; inside = true; }
       }
-      termSelPaint.appendChild(el);
+      el.className = 'term-select-handle ' + kind + (inside ? ' inside' : '') + (termSelAdjust === kind ? ' active' : '');
+      el.dataset.kind = kind;
+      el.style.display = 'block';
+      el.style.left = (sr.left - wr.left + (edge === 'right' ? col + 1 : col) * cellW) + 'px';
+      el.style.top = centerY + 'px';
     };
     const same = range.start.row === range.end.row && range.start.col === range.end.col;
-    handle(termSelAnchor, 'start', 'left');
-    if (!same) handle(termSelFocus, 'end', 'right');
+    placeHandle(termSelHandleStart, range.start, 'start', 'left');
+    if (!same || termSelAdjust === 'end') placeHandle(termSelHandleEnd, range.end, 'end', 'right');
+    else if (termSelHandleEnd) termSelHandleEnd.style.display = 'none';
   };
   const updateTermSelection = () => {
     if (!termSelCount || !termSelCopy) return;
@@ -2202,14 +2226,19 @@ async function connectHost(host, opts) {
       return;
     }
     const label = (p) => `${p.row - term.buffer.active.viewportY + 1}:${p.col + 1}`;
+    const range = normalizeRange(termSelAnchor, termSelFocus);
     termSelCount.classList.remove('muted', 'err');
-    termSelCount.textContent = '已选 ' + text.replace(/\n/g, '').length + ' 个字符';
-    if (termSelRange) termSelRange.textContent = `起点 ${label(termSelAnchor)} → 终点 ${label(termSelFocus)}`;
+    if (termSelAdjust) {
+      termSelCount.textContent = `正在调整${termSelAdjust === 'start' ? '起点' : '终点'}`;
+    } else {
+      termSelCount.textContent = '已选 ' + text.replace(/\n/g, '').length + ' 个字符';
+    }
+    if (termSelRange) termSelRange.textContent = `起点 ${label(range.start)} → 终点 ${label(range.end)}`;
     termSelCopy.disabled = false;
   };
   const destroyLoupe = () => {
     if (termLoupe) { termLoupe.remove(); termLoupe = null; }
-    termLoupeCanvas = termLoupeCtx = termLoupeHead = null;
+    termLoupeCanvas = termLoupeCtx = null;
   };
   const updateLoupe = (x, y, p) => {
     if (!p) return destroyLoupe();
@@ -2222,97 +2251,126 @@ async function connectHost(host, opts) {
     if (!rowRect || !term.cols) return;
     const cellW = sr.width / term.cols;
     const cellH = rowRect.height;
-    const W = 236, H = 112, HEAD = 20;
+    const theme = TERM_THEMES[state.settings.theme] || TERM_THEMES.classic;
+    const accent = theme.cursor || '#3ddc97';
+    const bg = theme.bg || '#07100c';
+    const fg = state.settings.textColor || theme.fg || '#d7e2ea';
+    const currentText = isLightColor(bg) ? fg : '#ffffff';
+    const D = 92, R = D / 2;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (!termLoupe) {
       termLoupe = document.createElement('div');
       termLoupe.className = 'term-loupe';
-      termLoupe.innerHTML = '<div class="term-loupe-head"><i></i><span></span></div><canvas class="term-loupe-canvas"></canvas>';
+      termLoupe.innerHTML = '<canvas class="term-loupe-canvas"></canvas>';
       document.body.appendChild(termLoupe);
-      termLoupeHead = termLoupe.querySelector('.term-loupe-head span');
       termLoupeCanvas = termLoupe.querySelector('.term-loupe-canvas');
-      termLoupeCanvas.width = W * dpr;
-      termLoupeCanvas.height = (H - HEAD) * dpr;
+      termLoupeCanvas.width = D * dpr;
+      termLoupeCanvas.height = D * dpr;
       termLoupeCtx = termLoupeCanvas.getContext('2d');
     }
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = document.documentElement.clientHeight || window.innerHeight;
-    const left = Math.min(Math.max(8, x - W / 2), Math.max(8, vw - W - 8));
-    let top = y - H - 18;
+    const left = Math.min(Math.max(8, x - D / 2), Math.max(8, vw - D - 8));
+    let top = y - D - 16;
     let below = false;
-    if (top < 8) { top = y + 22; below = true; }
-    top = Math.min(top, Math.max(8, vh - H - 8));
+    if (top < 8) { top = y + 20; below = true; }
+    top = Math.min(top, Math.max(8, vh - D - 8));
     termLoupe.style.left = left + 'px';
     termLoupe.style.top = top + 'px';
-    termLoupe.style.setProperty('--tail-x', Math.min(Math.max(14, x - left), W - 14) + 'px');
+    termLoupe.style.setProperty('--lens-bg', bg);
+    termLoupe.style.setProperty('--lens-accent', accent);
+    termLoupe.style.setProperty('--lens-fg', fg);
     termLoupe.classList.toggle('below', below);
     termLoupe.dataset.row = p.row;
     termLoupe.dataset.col = p.col;
-    termLoupeHead.textContent = `行 ${p.row + 1} · 列 ${p.col + 1}`;
-
-    const cw = W - 24, ch = H - HEAD;
-    const rowH = Math.max(13, cellH * 1.36);
-    const colW = Math.max(8, cellW * 1.36);
-    const visRows = Math.max(1, Math.floor(ch / rowH));
-    const visCols = Math.max(8, Math.floor(cw / colW));
-    const startRow = Math.max(0, Math.min(localRow - Math.floor(visRows / 2), Math.max(0, rowEls.length - visRows)));
-    const startCol = Math.max(0, Math.min(p.col - Math.floor(visCols / 2), Math.max(0, term.cols - visCols)));
-    const curRow = localRow - startRow;
-    const curCol = p.col - startCol;
-    const cellX = 12 + curCol * colW;
-    const cellY = ch / 2 - rowH / 2;
 
     const ctx = termLoupeCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, ch);
-    ctx.font = `${Math.round(rowH * 0.94)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    ctx.clearRect(0, 0, D, D);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(R, R, R - 1, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, D, D);
+
+    // iOS 风格的小圆放大镜：放大手指下的区域，当前字符保持居中。
+    const scale = 1.72;
+    const rowH = Math.max(14, cellH * scale);
+    const colW = Math.max(8, cellW * scale);
+    const currentX = R - colW / 2;
+    const currentY = R - rowH / 2;
+    ctx.font = `${Math.round(rowH * 0.92)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
-    for (let r = 0; r < visRows; r++) {
-      const line = term.buffer.active.getLine(p.row - localRow + startRow + r);
+    const spanRows = Math.ceil(R / rowH) + 2;
+    const spanCols = Math.ceil(R / colW) + 2;
+    for (let dr = -spanRows; dr <= spanRows; dr++) {
+      const row = localRow + dr;
+      if (row < 0 || row >= rowEls.length) continue;
+      const line = term.buffer.active.getLine(p.row + dr);
       if (!line) continue;
-      const rowY = ch / 2 + (r - curRow) * rowH;
-      if (rowY < -rowH || rowY > ch + rowH) continue;
-      for (let c = 0; c < visCols; c++) {
-        const col = startCol + c;
-        if (col >= term.cols) break;
+      const y = currentY + dr * rowH;
+      if (y < -rowH || y > D + rowH) continue;
+      for (let dc = -spanCols; dc <= spanCols; dc++) {
+        const col = p.col + dc;
+        if (col < 0 || col >= term.cols) continue;
         const cell = line.getCell(col);
         if (!cell) continue;
         const width = cell.getWidth();
         if (width === 0) continue;
-        let chars = cell.getChars();
-        if (!chars) chars = ' ';
-        const x = 12 + c * colW;
-        const isCurrent = r === curRow && col === p.col;
-        ctx.fillStyle = isCurrent ? '#f2fff9' : '#cfe9db';
-        ctx.fillText(chars, x, rowY);
-        if (width === 2) c++;
+        const chars = cell.getChars() || ' ';
+        const cx = currentX + dc * colW;
+        if (cx < -colW || cx > D + colW) continue;
+        const isCurrent = dr === 0 && dc === 0;
+        if (isCurrent) {
+          ctx.fillStyle = hexToRgba(accent, .16);
+          ctx.fillRect(cx + 1, y + 1, colW - 2, rowH - 2);
+          ctx.fillStyle = accent;
+          ctx.fillRect(cx, y + 1, 2, rowH - 2);
+          ctx.fillStyle = currentText;
+        } else {
+          ctx.fillStyle = fg;
+        }
+        ctx.fillText(chars, cx + 3, y + rowH / 2);
+        if (width === 2) dc++;
       }
     }
 
-    const curLine = term.buffer.active.getLine(p.row);
-    const curCell = curLine && curLine.getCell(p.col);
-    const curW = Math.max(1, (curCell && curCell.getWidth()) || 1) * colW;
-    const cursorStyle = state.settings.cursorStyle || 'block';
-    if (cursorStyle === 'bar') {
-      ctx.fillStyle = '#3ddc97';
-      ctx.fillRect(cellX, cellY, 2, rowH);
-    } else if (cursorStyle === 'underline') {
-      ctx.fillStyle = '#3ddc97';
-      ctx.fillRect(cellX, cellY + rowH - 2, curW, 2);
+    // 镜片四周的暗角，让圆形边界更接近 iOS 的玻璃放大镜。
+    const vignette = ctx.createRadialGradient(R, R, D * 0.22, R, R, R);
+    vignette.addColorStop(0, 'rgba(0,0,0,0)');
+    vignette.addColorStop(1, 'rgba(0,0,0,.42)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, D, D);
+    ctx.restore();
+  };
+  const pointAfter = (a, b) => a && b && (a.row > b.row || (a.row === b.row && a.col > b.col));
+  const termAdjustMove = (e) => {
+    if (!termSelAdjust || e.touches.length !== 1) return;
+    e.preventDefault(); e.stopPropagation();
+    const t = e.touches[0];
+    const p = cellAtPoint(t.clientX, t.clientY);
+    if (!p) return;
+    let q = { col: p.col, row: p.row };
+    if (termSelAdjust === 'start') {
+      if (pointAfter(q, termSelFocus)) q = { col: termSelFocus.col, row: termSelFocus.row };
+      termSelAnchor = q;
     } else {
-      ctx.fillStyle = 'rgba(61, 220, 151, .30)';
-      ctx.fillRect(cellX, cellY, curW - 1, rowH);
-      ctx.strokeStyle = '#7df0bd';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(cellX + .75, cellY + .75, curW - 2.5, rowH - 1.5);
+      if (pointAfter(termSelAnchor, q)) q = { col: termSelAnchor.col, row: termSelAnchor.row };
+      termSelFocus = q;
     }
-    // 当前字符若被底色盖住，补画一次
-    if (curCell && curCell.getChars()) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(curCell.getChars(), cellX, cellY + rowH / 2);
-    }
+    updateTermSelection();
+    updateLoupe(t.clientX, t.clientY, q);
+  };
+  const termAdjustEnd = (e) => {
+    if (!termSelAdjust) return;
+    e.preventDefault(); e.stopPropagation();
+    termSelAdjust = null;
+    destroyLoupe();
+    updateTermSelection();
+    try { navigator.vibrate && navigator.vibrate(10); } catch {}
   };
   const stopTermSelect = () => {
     termSelecting = false;
@@ -2320,9 +2378,13 @@ async function connectHost(host, opts) {
     if (termSelLayer) { termSelLayer.remove(); termSelLayer = null; }
     if (termSelBar) { termSelBar.remove(); termSelBar = null; }
     if (termSelHostbar) { termSelHostbar.style.display = ''; termSelHostbar = null; }
-    termSelPaint = termSelTouch = termSelCount = termSelRange = termSelCopy = null;
+    termSelPaint = termSelTouch = termSelHandleStart = termSelHandleEnd = termSelCount = termSelRange = termSelCopy = null;
     termSelAnchor = termSelFocus = null;
     termSelDragging = false;
+    termSelAdjust = null;
+    document.removeEventListener('touchmove', termAdjustMove, { capture: true });
+    document.removeEventListener('touchend', termAdjustEnd, { capture: true });
+    document.removeEventListener('touchcancel', termAdjustEnd, { capture: true });
     wrap.classList.remove('term-selecting');
     try { term.clearSelection(); } catch {}
     requestAnimationFrame(() => {
@@ -2342,6 +2404,22 @@ async function connectHost(host, opts) {
     termSelLayer = layer;
     termSelTouch = layer.querySelector('.term-select-touch');
     termSelPaint = layer.querySelector('.term-select-paint');
+    termSelHandleStart = document.createElement('div');
+    termSelHandleStart.className = 'term-select-handle start';
+    termSelHandleStart.dataset.kind = 'start';
+    termSelHandleStart.style.display = 'none';
+    termSelHandleEnd = document.createElement('div');
+    termSelHandleEnd.className = 'term-select-handle end';
+    termSelHandleEnd.dataset.kind = 'end';
+    termSelHandleEnd.style.display = 'none';
+    layer.appendChild(termSelHandleStart);
+    layer.appendChild(termSelHandleEnd);
+    const selTheme = TERM_THEMES[state.settings.theme] || TERM_THEMES.classic;
+    const selAccent = selTheme.cursor || '#3ddc97';
+    layer.style.setProperty('--sel-accent', selAccent);
+    layer.style.setProperty('--sel-fill', hexToRgba(selAccent, .24));
+    layer.style.setProperty('--sel-line', hexToRgba(selAccent, .55));
+    layer.style.setProperty('--sel-halo', hexToRgba(selAccent, .55));
 
     // 操作条放到终端外：优先占用移动端“远程主机”栏的位置，避免挡住终端底部
     const bar = document.createElement('div');
@@ -2366,6 +2444,8 @@ async function connectHost(host, opts) {
       wrap.appendChild(bar);
     }
     termSelBar = bar;
+    bar.style.setProperty('--sel-accent', selAccent);
+    bar.style.setProperty('--sel-halo', hexToRgba(selAccent, .55));
     termSelCount = bar.querySelector('.term-select-count');
     termSelRange = bar.querySelector('.term-select-range');
     termSelCopy = bar.querySelector('.term-select-copy');
@@ -2400,6 +2480,19 @@ async function connectHost(host, opts) {
     termSelTouch.addEventListener('contextmenu', (e) => {
       e.preventDefault(); e.stopPropagation();
     }, true);
+    termSelLayer.addEventListener('touchstart', (e) => {
+      const h = e.target && e.target.closest ? e.target.closest('.term-select-handle') : null;
+      if (!h || e.touches.length !== 1) return;
+      e.preventDefault(); e.stopPropagation();
+      termSelAdjust = h.dataset.kind;
+      const t = e.touches[0];
+      const p = cellAtPoint(t.clientX, t.clientY);
+      if (p) updateLoupe(t.clientX, t.clientY, p);
+      updateTermSelection();
+    }, { passive: false });
+    document.addEventListener('touchmove', termAdjustMove, { passive: false, capture: true });
+    document.addEventListener('touchend', termAdjustEnd, { passive: false, capture: true });
+    document.addEventListener('touchcancel', termAdjustEnd, { passive: false, capture: true });
     const startAt = (x, y) => {
       const p = cellAtPoint(x, y);
       if (!p) return null;

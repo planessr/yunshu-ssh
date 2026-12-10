@@ -1781,25 +1781,50 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .term-select-layer {
-  position: absolute; inset: 0; z-index: 60; touch-action: none; overflow: hidden;
+  position: absolute; inset: 0; z-index: 60; touch-action: none; overflow: visible;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .term-select-touch { position: absolute; inset: 0; z-index: 1; touch-action: none; }
 .term-select-paint { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .term-select-block {
-  position: absolute; background: rgba(61, 220, 151, .27);
+  position: absolute; background: var(--sel-fill, rgba(61, 220, 151, .27));
+  border-radius: 1px;
 }
-.term-select-block.range-top { border-top: 1px solid rgba(125, 240, 189, .55); }
-.term-select-block.range-bottom { border-bottom: 1px solid rgba(125, 240, 189, .55); }
+.term-select-block.range-top {
+  border-top: 1px solid var(--sel-line, rgba(125, 240, 189, .55));
+  border-radius: 3px 3px 0 0;
+}
+.term-select-block.range-bottom {
+  border-bottom: 1px solid var(--sel-line, rgba(125, 240, 189, .55));
+  border-radius: 0 0 3px 3px;
+}
+/* iOS 风格抓取点：小圆球 + 短尾巴，外面套 30px 透明触摸区 */
 .term-select-handle {
-  position: absolute; z-index: 4; transform: translateX(-50%);
-  background: #3ddc97; border-radius: 2px; pointer-events: none;
-  box-shadow: 0 0 8px rgba(61, 220, 151, .45), 0 1px 3px rgba(0, 0, 0, .4);
+  position: absolute; z-index: 5; width: 30px; height: 30px;
+  transform: translate(-50%, -50%); background: transparent;
+  pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent;
 }
-.term-select-handle.bar { width: 2px; }
-.term-select-handle.block { width: 6px; border-radius: 2px; opacity: .95; }
-.term-select-handle.underline { height: 2px; border-radius: 1px; }
-.term-select-handle.end { background: #7df0bd; }
+.term-select-handle::before {
+  content: ''; position: absolute; left: 50%; transform: translateX(-50%);
+  width: 2px; height: 7px; border-radius: 1px;
+  background: var(--sel-accent, #3ddc97);
+  box-shadow: 0 0 6px var(--sel-halo, rgba(61, 220, 151, .55));
+}
+.term-select-handle.start::before { top: calc(50% + 4px); bottom: auto; }
+.term-select-handle.end::before { bottom: calc(50% + 4px); top: auto; }
+.term-select-handle.inside::before { display: none; }
+.term-select-handle::after {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 10px; height: 10px; transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, .95) 0 1px, var(--sel-accent, #3ddc97) 2.2px 100%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, .35), 0 0 0 1px rgba(0, 0, 0, .35), 0 0 9px var(--sel-halo, rgba(61, 220, 151, .55)), 0 2px 5px rgba(0, 0, 0, .5);
+  transition: width .12s ease, height .12s ease, opacity .12s ease;
+}
+.term-select-handle.active::after {
+  width: 13px; height: 13px;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, .45), 0 0 0 1px rgba(0, 0, 0, .4), 0 0 14px var(--sel-halo, rgba(61, 220, 151, .7)), 0 2px 6px rgba(0, 0, 0, .55);
+}
 .term-select-bar {
   flex: 0 0 auto; display: flex; align-items: center; gap: 10px;
   margin: 8px 8px 6px; padding: 8px 8px 8px 12px;
@@ -1817,7 +1842,7 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
 .term-select-info::before {
   content: ''; position: absolute; left: 1px; top: 50%; transform: translateY(-50%);
   width: 6px; height: 6px; border-radius: 50%;
-  background: #3ddc97; box-shadow: 0 0 8px rgba(61, 220, 151, .7);
+  background: var(--sel-accent, #3ddc97); box-shadow: 0 0 0 1px rgba(255, 255, 255, .18), 0 0 8px var(--sel-halo, rgba(61, 220, 151, .7));
 }
 .term-select-range {
   min-width: 0; color: #79a892; font-family: var(--mono); font-size: 10px; line-height: 1.2;
@@ -1844,45 +1869,24 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
 .term-select-copy:active { background: #53e7a7 !important; }
 .term-select-copy:disabled { opacity: .35; box-shadow: none; }
 
-/* 拖动选字时的放大镜：按行号/列号重绘，绿色单元格精确标出落点 */
+/* iOS 风格圆形放大镜：只占 92px，跟随手指并放大当前字符 */
 .term-loupe {
-  position: fixed; z-index: 95; width: 236px; height: 112px;
-  border-radius: 16px; background: #07100c;
-  border: 1px solid rgba(61, 220, 151, .58);
-  box-shadow: 0 16px 38px rgba(0, 0, 0, .62), 0 0 0 3px rgba(61, 220, 151, .07);
-  animation: termLoupePop .14s cubic-bezier(.2, .9, .3, 1.15);
-  transform-origin: 50% 100%;
-  pointer-events: none;
+  position: fixed; z-index: 95; width: 92px; height: 92px;
+  border-radius: 50%; background: var(--lens-bg, #07100c);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, .58), 0 0 0 1.5px var(--lens-accent, #3ddc97), inset 0 0 18px rgba(0, 0, 0, .42);
+  animation: termLoupePop .12s cubic-bezier(.2, .9, .3, 1.15);
+  transform-origin: 50% 100%; overflow: hidden; pointer-events: none;
 }
 @keyframes termLoupePop {
-  from { opacity: 0; transform: scale(.86); }
+  from { opacity: 0; transform: scale(.82); }
   to { opacity: 1; transform: scale(1); }
 }
-.term-loupe::after {
-  content: ''; position: absolute; bottom: -8px; left: var(--tail-x, 50%);
-  transform: translateX(-50%);
-  border-left: 7px solid transparent; border-right: 7px solid transparent;
-  border-top: 8px solid #24483a;
-}
-.term-loupe.below::after {
-  bottom: auto; top: -8px; transform-origin: 50% 0;
-  border-top: 0; border-bottom: 8px solid #24483a;
-}
-.term-loupe-head {
-  position: absolute; left: 0; right: 0; top: 0; height: 20px;
-  display: flex; align-items: center; gap: 6px; padding: 0 12px;
-  border-bottom: 1px solid #173026; border-radius: 15px 15px 0 0;
-  background: linear-gradient(180deg, #102119 0%, #0a1511 100%);
-  color: #8fb7a5; font-size: 10.5px; letter-spacing: .3px; white-space: nowrap;
-}
-.term-loupe-head i {
-  width: 5px; height: 5px; flex: 0 0 5px; border-radius: 50%;
-  background: #3ddc97; box-shadow: 0 0 7px rgba(61, 220, 151, .8);
+.term-loupe::before {
+  content: ''; position: absolute; inset: 0; z-index: 2; border-radius: 50%;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .16), transparent 36%, rgba(255, 255, 255, .03) 55%, rgba(0, 0, 0, .22));
+  pointer-events: none;
 }
 .term-loupe-canvas {
-  position: absolute; left: 0; top: 20px; width: 236px; height: 92px;
-  display: block; border-radius: 0 0 15px 15px;
-  background: #07100c;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; border-radius: 50%; background: var(--lens-bg, #07100c);
 }
