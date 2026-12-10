@@ -2070,7 +2070,8 @@ async function connectHost(host, opts) {
   // 选字模式改为独立覆盖层：拖动时自己画高亮，松手只保留选区，点「复制」才写剪贴板。
   let termSelecting = false, termSelLayer = null, termSelPaint = null, termSelTouch = null;
   let termSelBar = null, termSelHostbar = null;
-  let termSelPreview = null, termSelCount = null, termSelCopy = null;
+  let termSelCount = null, termSelCopy = null;
+  let termLoupe = null, termLoupeClone = null, termLoupeMarker = null, termLoupeRect = null;
   let termSelAnchor = null, termSelFocus = null, termSelDragging = false;
   const termSelScreen = () => wrap.querySelector('.xterm-screen');
   const termRowEls = () => {
@@ -2163,30 +2164,89 @@ async function connectHost(host, opts) {
     }
   };
   const updateTermSelection = () => {
-    if (!termSelPreview || !termSelCount || !termSelCopy) return;
+    if (!termSelCount || !termSelCopy) return;
     const text = selectionText();
     paintTermSelection();
     if (!text) {
-      termSelPreview.textContent = '按住屏幕拖动选择文字';
-      termSelCount.textContent = '也可以直接点一行复制整行';
+      termSelCount.textContent = '按住拖动选择文字';
+      termSelCount.classList.add('muted');
       termSelCopy.disabled = true;
       return;
     }
-    const oneLine = text.replace(/\s+/g, ' ').trim();
-    termSelPreview.textContent = oneLine.length > 56 ? oneLine.slice(0, 56) + '…' : oneLine;
+    termSelCount.classList.remove('muted', 'err');
     termSelCount.textContent = '已选 ' + text.replace(/\n/g, '').length + ' 个字符';
     termSelCopy.disabled = false;
   };
+  const destroyLoupe = () => {
+    if (termLoupe) { termLoupe.remove(); termLoupe = null; }
+    termLoupeClone = termLoupeMarker = null;
+    termLoupeRect = null;
+  };
+  const updateLoupe = (x, y, p) => {
+    if (!p) return destroyLoupe();
+    if (!termLoupe) {
+      const screen = termSelScreen();
+      if (!screen) return;
+      termLoupeRect = screen.getBoundingClientRect();
+      termLoupe = document.createElement('div');
+      termLoupe.className = 'term-loupe';
+      termLoupe.innerHTML = '<div class="term-loupe-canvas"></div>';
+      document.body.appendChild(termLoupe);
+      const canvas = termLoupe.querySelector('.term-loupe-canvas');
+      const clone = screen.cloneNode(true);
+      clone.removeAttribute('id');
+      clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+      clone.classList.add('term-loupe-clone');
+      clone.style.width = termLoupeRect.width + 'px';
+      clone.style.height = termLoupeRect.height + 'px';
+      const marker = document.createElement('div');
+      marker.className = 'term-loupe-cell';
+      clone.appendChild(marker);
+      canvas.appendChild(clone);
+      termLoupeClone = clone;
+      termLoupeMarker = marker;
+    }
+    if (!termLoupeClone || !termLoupeMarker || !termLoupeRect) return;
+    const w = 132, h = 132, scale = 1.35;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    const left = Math.min(Math.max(8, x - w / 2), Math.max(8, vw - w - 8));
+    let top = y - h - 22;
+    let below = false;
+    if (top < 8) { top = y + 22; below = true; }
+    top = Math.min(top, Math.max(8, vh - h - 8));
+    termLoupe.style.left = left + 'px';
+    termLoupe.style.top = top + 'px';
+    termLoupe.style.setProperty('--tail-x', Math.min(Math.max(14, x - left), w - 14) + 'px');
+    termLoupe.classList.toggle('below', below);
+    const rowEls = termRowEls();
+    const localRow = p.row - term.buffer.active.viewportY;
+    const rowRect = rowEls[localRow] ? rowEls[localRow].getBoundingClientRect() : null;
+    if (!rowRect) return;
+    const cellW = termLoupeRect.width / term.cols;
+    const cellH = rowRect.height;
+    const sourceX = (p.col + 0.5) * cellW;
+    const sourceY = (rowRect.top - termLoupeRect.top) + cellH / 2;
+    termLoupeMarker.style.left = (p.col * cellW) + 'px';
+    termLoupeMarker.style.top = (rowRect.top - termLoupeRect.top) + 'px';
+    termLoupeMarker.style.width = cellW + 'px';
+    termLoupeMarker.style.height = cellH + 'px';
+    termLoupeClone.style.transform = `translate(${w / 2}px, ${h / 2}px) scale(${scale}) translate(${-sourceX}px, ${-sourceY}px)`;
+  };
   const stopTermSelect = () => {
     termSelecting = false;
+    destroyLoupe();
     if (termSelLayer) { termSelLayer.remove(); termSelLayer = null; }
     if (termSelBar) { termSelBar.remove(); termSelBar = null; }
     if (termSelHostbar) { termSelHostbar.style.display = ''; termSelHostbar = null; }
-    termSelPaint = termSelTouch = termSelPreview = termSelCount = termSelCopy = null;
+    termSelPaint = termSelTouch = termSelCount = termSelCopy = null;
     termSelAnchor = termSelFocus = null;
     termSelDragging = false;
     wrap.classList.remove('term-selecting');
     try { term.clearSelection(); } catch {}
+    requestAnimationFrame(() => {
+      try { fit.fit(); native.resize(sid, term.cols, term.rows); } catch {}
+    });
   };
   const beginTermSelect = () => {
     if (termSelecting) stopTermSelect();
@@ -2206,13 +2266,12 @@ async function connectHost(host, opts) {
     const bar = document.createElement('div');
     bar.className = 'term-select-bar';
     bar.innerHTML = `
-      <div class="term-select-preview">按住屏幕拖动选择文字</div>
-      <div class="term-select-row">
-        <span class="term-select-count">也可以直接点一行复制整行</span>
-        <div class="term-select-btns">
-          <button type="button" class="term-select-cancel">取消</button>
-          <button type="button" class="term-select-copy" disabled>复制</button>
-        </div>
+      <div class="term-select-info">
+        <span class="term-select-count">按住拖动选择文字</span>
+      </div>
+      <div class="term-select-btns">
+        <button type="button" class="term-select-cancel">取消</button>
+        <button type="button" class="term-select-copy" disabled>复制</button>
       </div>`;
     const dock = document.getElementById('termDock');
     const hostbar = dock && dock.querySelector('.term-hostbar');
@@ -2225,9 +2284,11 @@ async function connectHost(host, opts) {
       wrap.appendChild(bar);
     }
     termSelBar = bar;
-    termSelPreview = bar.querySelector('.term-select-preview');
     termSelCount = bar.querySelector('.term-select-count');
     termSelCopy = bar.querySelector('.term-select-copy');
+    requestAnimationFrame(() => {
+      try { fit.fit(); native.resize(sid, term.cols, term.rows); } catch {}
+    });
     bar.querySelector('.term-select-cancel').addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation(); stopTermSelect();
     });
@@ -2239,10 +2300,13 @@ async function connectHost(host, opts) {
       try {
         await writeClipboard(text);
         try { navigator.vibrate && navigator.vibrate(14); } catch {}
+        termSelCount.classList.remove('muted', 'err');
         termSelCount.textContent = '已复制 ' + text.replace(/\n/g, '').length + ' 个字符';
         termSelCopy.textContent = '已复制';
         setTimeout(() => { if (termSelCopy) termSelCopy.textContent = '复制'; }, 1200);
       } catch (err) {
+        termSelCount.classList.remove('muted');
+        termSelCount.classList.add('err');
         termSelCount.textContent = '复制失败：' + err.message;
         termSelCopy.textContent = '重试';
         setTimeout(() => { if (termSelCopy) termSelCopy.textContent = '复制'; }, 1600);
@@ -2256,6 +2320,7 @@ async function connectHost(host, opts) {
     const startAt = (x, y) => {
       const p = cellAtPoint(x, y);
       if (!p) return;
+      destroyLoupe();
       termSelAnchor = termSelFocus = p;
       termSelDragging = false;
       updateTermSelection();
@@ -2263,20 +2328,24 @@ async function connectHost(host, opts) {
     termSelTouch.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
       e.preventDefault(); e.stopPropagation();
+      destroyLoupe();
       startAt(e.touches[0].clientX, e.touches[0].clientY);
     }, { passive: false });
     termSelTouch.addEventListener('touchmove', (e) => {
       if (e.touches.length !== 1 || !termSelAnchor) return;
       e.preventDefault(); e.stopPropagation();
-      const p = cellAtPoint(e.touches[0].clientX, e.touches[0].clientY);
+      const t = e.touches[0];
+      const p = cellAtPoint(t.clientX, t.clientY);
       if (!p) return;
       if (p.row !== termSelAnchor.row || p.col !== termSelAnchor.col) termSelDragging = true;
       termSelFocus = p;
       updateTermSelection();
+      if (termSelDragging) updateLoupe(t.clientX, t.clientY, p);
     }, { passive: false });
     termSelTouch.addEventListener('touchend', (e) => {
       if (!termSelAnchor) return;
       e.preventDefault(); e.stopPropagation();
+      destroyLoupe();
       if (!termSelDragging) {
         const text = bufferLineText(termSelAnchor.row);
         if (text) {
@@ -2290,6 +2359,7 @@ async function connectHost(host, opts) {
     termSelTouch.addEventListener('touchcancel', (e) => {
       e.preventDefault(); e.stopPropagation();
       termSelDragging = false;
+      destroyLoupe();
     }, { passive: false });
   };
   const openTermMenu = (x, y) => {
