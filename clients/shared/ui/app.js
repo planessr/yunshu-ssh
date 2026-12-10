@@ -7,6 +7,7 @@ const desktopShell = !!(native && native.platform === 'desktop');
 const isMacDesktop = desktopShell && native.os === 'darwin';
 const desktopNavMode = false;
 const $ = (s) => document.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const KEY = 'yunshu.client.v1';
 /** 打包时写死官方同步地址，用户看不到也可不改 */
 const BUILTIN_SYNC_URL = String((window.YUNSHU_CONFIG || {}).syncUrl || '').replace(/\/+$/, '');
@@ -1262,18 +1263,274 @@ function pasteSnippet(text) {
   toast('已粘贴到终端，按回车执行', 'ok');
 }
 
-function openSnippetActions(cmd) {
+function openSnippetActions(cmd, packId) {
   if (!cmd) return;
-  if (!snippetTarget()) return;
+  const pack = state.snippets.find((p) => p.id === packId)
+    || state.snippets.find((p) => (p.commands || []).some((c) => c.id === cmd.id));
   openModal(`<h2>${esc(cmd.name || '快捷指令')}</h2>
-    <div class="sub">选择执行指令，或只粘贴到终端输入行自行修改。</div>
+    <div class="sub">管理或执行这条指令；批量执行可以选择多条指令发送到多台主机。</div>
     <div class="history-preview">${esc(cmd.text)}</div>
+    <button class="snippet-batch-entry" id="spBatch">
+      <span class="snippet-batch-ico">▦</span>
+      <span class="snippet-batch-main"><b>批量指令执行</b><em>选择多条指令，一次发送到多台主机</em></span>
+      <span class="snippet-batch-arrow">›</span>
+    </button>
     <div class="modal-actions"><button class="ghost" id="spCancel">取消</button><button class="ghost" id="spPaste">粘贴指令</button><button class="primary" id="spRun">执行指令</button></div>`,
     (close) => {
       $('#spCancel').onclick = close;
       $('#spPaste').onclick = () => { close(); pasteSnippet(cmd.text); };
       $('#spRun').onclick = () => { close(); runSnippet(cmd.text); };
+      $('#spBatch').onclick = () => { close(); openBatchCommandPicker(pack && pack.id, cmd.id); };
     });
+}
+
+/* ------------------------------ 批量指令 ------------------------------ */
+let batchJob = null;
+const batchSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const snippetCmdKey = (packId, cmdId) => `${packId}::${cmdId}`;
+
+function snippetCommandEntries() {
+  return (state.snippets || []).flatMap((pack) => (pack.commands || []).map((cmd) => ({
+    packId: pack.id, packName: pack.name || '未命名', cmd, key: snippetCmdKey(pack.id, cmd.id)
+  })));
+}
+
+function openBatchCommandPicker(seedPackId, seedCmdId) {
+  const entries = snippetCommandEntries();
+  if (!entries.length) return toast('还没有快捷指令，先添加一条', 'err');
+  const selected = new Set();
+  const seedKey = seedPackId && seedCmdId ? snippetCmdKey(seedPackId, seedCmdId) : '';
+  if (seedKey && entries.some((x) => x.key === seedKey)) selected.add(seedKey);
+  const groups = (state.snippets || []).map((pack) => {
+    const cmds = (pack.commands || []);
+    if (!cmds.length) return '';
+    return `<div class="batch-pick-group">
+      <div class="batch-pick-title">${esc(pack.name || '未命名')}<span>${cmds.length} 条</span></div>
+      ${cmds.map((cmd) => {
+        const key = snippetCmdKey(pack.id, cmd.id);
+        return `<button class="batch-pick-row ${selected.has(key) ? 'on' : ''}" data-batch-key="${esc(key)}">
+          <span class="batch-check">${selected.has(key) ? '✓' : ''}</span>
+          <span class="batch-pick-main"><b>${esc(cmd.name || cmd.text)}</b>${cmd.name ? `<em>${esc(cmd.text)}</em>` : ''}</span>
+        </button>`;
+      }).join('')}
+    </div>`;
+  }).join('');
+  openModal(`<h2>批量指令执行</h2>
+    <div class="sub">选择要发送的指令，下一步再选择目标主机。勾选和编辑指令都不需要先连接主机。</div>
+    <div class="batch-pick-tools"><span>共 ${entries.length} 条指令</span><button class="ghost small" id="batchPickAll">全选</button></div>
+    <div class="batch-pick-list">${groups}</div>
+    <div class="batch-pick-foot"><span id="batchPickCount">已选 ${selected.size} 条</span><div><button class="ghost" id="batchPickCancel">取消</button><button class="primary" id="batchPickNext" ${selected.size ? '' : 'disabled'}>选择主机</button></div></div>`,
+    (close) => {
+      const sync = () => {
+        $$('.batch-pick-row').forEach((row) => {
+          const on = selected.has(row.dataset.batchKey);
+          row.classList.toggle('on', on);
+          const check = row.querySelector('.batch-check');
+          if (check) check.textContent = on ? '✓' : '';
+        });
+        $('#batchPickCount').textContent = `已选 ${selected.size} 条`;
+        $('#batchPickNext').disabled = !selected.size;
+        $('#batchPickAll').textContent = selected.size === entries.length ? '取消全选' : '全选';
+      };
+      $$('.batch-pick-row').forEach((row) => {
+        row.onclick = () => {
+          const key = row.dataset.batchKey;
+          if (selected.has(key)) selected.delete(key); else selected.add(key);
+          sync();
+        };
+      });
+      $('#batchPickAll').onclick = () => {
+        if (selected.size === entries.length) selected.clear();
+        else entries.forEach((x) => selected.add(x.key));
+        sync();
+      };
+      $('#batchPickCancel').onclick = close;
+      $('#batchPickNext').onclick = () => {
+        const chosen = entries.filter((x) => selected.has(x.key));
+        if (!chosen.length) return;
+        close();
+        openBatchHostPicker(chosen);
+      };
+    });
+}
+
+function openBatchHostPicker(entries) {
+  const hosts = state.hosts || [];
+  if (!hosts.length) return toast('还没有主机，请先在「主机」里添加', 'err');
+  const selected = new Set();
+  const hostStatus = (host) => {
+    const tab = [...tabs.values()].find((t) => t.hostId === host.id && t.status === 'connected');
+    const connecting = [...tabs.values()].find((t) => t.hostId === host.id && t.status === 'connecting');
+    return tab ? '已连接' : connecting ? '连接中' : '未连接';
+  };
+  const rows = hosts.map((host) => `<button class="batch-host-row" data-batch-host="${esc(host.id)}">
+      <span class="batch-check"></span>
+      <span class="batch-host-main"><b>${esc(host.name || host.host)}</b><em>${esc(host.username || 'root')}@${esc(host.host)}:${esc(host.port || 22)}</em></span>
+      <span class="batch-host-state">${esc(hostStatus(host))}</span>
+    </button>`).join('');
+  const names = entries.slice(0, 3).map((x) => x.cmd.name || x.cmd.text).join('、') + (entries.length > 3 ? ` 等 ${entries.length} 条` : '');
+  openModal(`<h2>选择目标主机</h2>
+    <div class="sub">将 ${entries.length} 条指令发送到选中的主机；已连接的会直接复用终端，未连接的临时连接。</div>
+    <div class="batch-command-preview"><b>将发送：</b>${esc(names)}</div>
+    <div class="batch-pick-tools"><span>共 ${hosts.length} 台主机</span><button class="ghost small" id="batchHostAll">全选</button></div>
+    <div class="batch-host-list">${rows}</div>
+    <div class="batch-pick-foot"><span id="batchHostCount">已选 0 台</span><div><button class="ghost" id="batchHostCancel">取消</button><button class="primary" id="batchRunStart" disabled>开始执行</button></div></div>`,
+    (close) => {
+      const sync = () => {
+        $$('.batch-host-row').forEach((row) => {
+          const on = selected.has(row.dataset.batchHost);
+          row.classList.toggle('on', on);
+          const check = row.querySelector('.batch-check');
+          if (check) check.textContent = on ? '✓' : '';
+        });
+        $('#batchHostCount').textContent = `已选 ${selected.size} 台`;
+        $('#batchRunStart').disabled = !selected.size;
+        $('#batchHostAll').textContent = selected.size === hosts.length ? '取消全选' : '全选';
+      };
+      $$('.batch-host-row').forEach((row) => {
+        row.onclick = () => {
+          const id = row.dataset.batchHost;
+          if (selected.has(id)) selected.delete(id); else selected.add(id);
+          sync();
+        };
+      });
+      $('#batchHostAll').onclick = () => {
+        if (selected.size === hosts.length) selected.clear();
+        else hosts.forEach((h) => selected.add(h.id));
+        sync();
+      };
+      $('#batchHostCancel').onclick = close;
+      $('#batchRunStart').onclick = () => {
+        const chosen = hosts.filter((h) => selected.has(h.id));
+        if (!chosen.length) return;
+        close();
+        runBatchCommands(entries, chosen);
+      };
+      sync();
+    });
+}
+
+function batchTabForHost(hostId) {
+  return [...tabs.values()].find((t) => t.hostId === hostId && t.status === 'connected')
+    || [...tabs.values()].find((t) => t.hostId === hostId && t.status === 'connecting');
+}
+
+function waitForBatchTab(tab, timeout = 18000) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      if (!tabs.has(tab.sid)) return reject(new Error('连接已关闭'));
+      if (tab.status === 'connected') return resolve(tab);
+      if (tab.status === 'error' || tab.status === 'closed') return reject(new Error('连接失败'));
+      if (Date.now() - started > timeout) return reject(new Error('连接超时，请先在终端手动连接一次'));
+      setTimeout(tick, 250);
+    };
+    tick();
+  });
+}
+
+async function ensureBatchTab(host) {
+  let tab = [...tabs.values()].find((t) => t.hostId === host.id && t.status === 'connected');
+  if (tab) return tab;
+  tab = [...tabs.values()].find((t) => t.hostId === host.id && t.status === 'connecting');
+  if (!tab) {
+    const dead = [...tabs.values()].find((t) => t.hostId === host.id && (t.status === 'error' || t.status === 'closed'));
+    if (dead) { try { closeTab(dead.sid, true); } catch {} }
+    tab = await connectHost(host, { label: host.name || host.host });
+  }
+  if (!tab) throw new Error('无法创建终端标签');
+  return waitForBatchTab(tab);
+}
+
+function runBatchCommands(entries, hosts) {
+  if (batchJob) return toast('已有批量任务正在执行', 'err');
+  const job = { stop: false, running: false, sids: new Map() };
+  batchJob = job;
+  const rows = hosts.map((host) => `<div class="batch-run-row" data-batch-row="${esc(host.id)}">
+      <span class="batch-dot"></span>
+      <span class="batch-run-main"><b>${esc(host.name || host.host)}</b><em>${esc(host.username || 'root')}@${esc(host.host)}:${esc(host.port || 22)}</em></span>
+      <span class="batch-run-status">等待</span>
+      <button class="batch-open" data-batch-open="${esc(host.id)}" hidden>打开</button>
+    </div>`).join('');
+  const close = openModal(`<h2>批量执行中</h2>
+    <div class="sub">${entries.length} 条指令 · ${hosts.length} 台主机。指令按顺序发送，结果请在对应终端查看。</div>
+    <div class="batch-run-list">${rows}</div>
+    <div class="batch-run-summary" id="batchRunSummary">准备连接…</div>
+    <div class="modal-actions"><button class="ghost" id="batchStop">停止</button><button class="primary" id="batchDone" hidden>完成</button></div>`,
+    (closeFn) => {
+      $('#batchStop').onclick = () => {
+        if (!job.running) return;
+        job.stop = true;
+        $('#batchStop').disabled = true;
+        $('#batchStop').textContent = '正在停止…';
+        $('#batchRunSummary').textContent = '正在停止，已发送的指令不会撤回。';
+      };
+      $('#batchDone').onclick = closeFn;
+      $('#modalRoot .modal-mask').onclick = () => {
+        if (job.running) {
+          job.stop = true;
+          toast('正在停止批量任务，已发送的指令不会撤回');
+        } else closeFn();
+      };
+      $$('[data-batch-open]').forEach((b) => {
+        b.onclick = () => {
+          const sid = job.sids.get(b.dataset.batchOpen);
+          if (sid && tabs.has(sid)) { closeFn(); activateTab(sid); }
+        };
+      });
+    });
+  const rowEl = (id) => $(`[data-batch-row="${CSS.escape(id)}"]`);
+  const setRow = (id, text, tone) => {
+    const row = rowEl(id);
+    if (!row) return;
+    const status = row.querySelector('.batch-run-status');
+    if (status) status.textContent = text;
+    row.classList.remove('ok', 'err', 'warn');
+    if (tone) row.classList.add(tone);
+  };
+  setTimeout(async () => {
+    job.running = true;
+    let okHosts = 0, failed = 0, sentTotal = 0;
+    for (const host of hosts) {
+      if (job.stop) break;
+      setRow(host.id, '连接中…', '');
+      let tab;
+      try {
+        tab = await ensureBatchTab(host);
+        job.sids.set(host.id, tab.sid);
+        const open = rowEl(host.id) && rowEl(host.id).querySelector('[data-batch-open]');
+        if (open) open.hidden = false;
+      } catch (e) {
+        failed++;
+        setRow(host.id, e.message || '连接失败', 'err');
+        continue;
+      }
+      let sent = 0;
+      for (const entry of entries) {
+        if (job.stop) break;
+        termWrite(tab, String(entry.cmd.text).replace(/\r?\n/g, '\r') + '\r');
+        sent++;
+        sentTotal++;
+        setRow(host.id, `发送中 ${sent}/${entries.length}`, '');
+        await batchSleep(260);
+      }
+      const sentTexts = entries.slice(0, sent).map((x) => String(x.cmd.text).replace(/\r?\n/g, '\n'));
+      addHistoryBulk(host, sentTexts);
+      if (job.stop) {
+        setRow(host.id, `已停止，已发送 ${sent} 条`, 'warn');
+        break;
+      }
+      okHosts++;
+      setRow(host.id, `已发送 ${sent} 条`, 'ok');
+    }
+    job.running = false;
+    batchJob = null;
+    $('#batchStop').hidden = true;
+    $('#batchDone').hidden = false;
+    const summary = $('#batchRunSummary');
+    if (summary) summary.textContent = `${job.stop ? '已停止' : '完成'}：${okHosts} 台完成，${failed} 台失败，共 ${sentTotal} 条指令。`;
+    if (document.querySelector('#modalBox h2')) document.querySelector('#modalBox h2').textContent = job.stop ? '批量执行已停止' : '批量执行完成';
+  }, 80);
 }
 
 $('#hostList').addEventListener('click', async (e) => {
@@ -1283,6 +1540,9 @@ $('#hostList').addEventListener('click', async (e) => {
     e.stopPropagation();
     const pack = state.snippets.find((p) => p.id === delCmd.dataset.pack);
     if (!pack) return;
+    const cmd = (pack.commands || []).find((c) => c.id === delCmd.dataset.cmdDel);
+    if (!cmd) return;
+    if (!(await confirmBox('删除指令', `确定删除「${cmd.name || cmd.text}」？删除后不会执行，也无法恢复。`, '删除'))) return;
     pack.commands = (pack.commands || []).filter((c) => c.id !== delCmd.dataset.cmdDel);
     pack.updatedAt = nowIso();
     persist(); renderPacks(); syncApi.schedule();
@@ -1293,14 +1553,7 @@ $('#hostList').addEventListener('click', async (e) => {
     e.stopPropagation();
     const pack = state.snippets.find((p) => p.id === snippetAction.dataset.pack);
     const cmd = pack && (pack.commands || []).find((c) => c.id === snippetAction.dataset.snippetAct);
-    if (cmd) openSnippetActions(cmd);
-    return;
-  }
-  const run = e.target.closest('[data-run-cmd]');
-  if (run) {
-    const pack = state.snippets.find((p) => p.id === run.dataset.pack);
-    const cmd = pack && (pack.commands || []).find((c) => c.id === run.dataset.runCmd);
-    if (cmd) runSnippet(cmd.text);
+    if (cmd) openSnippetActions(cmd, pack && pack.id);
     return;
   }
   const editCmd = e.target.closest('[data-cmd-edit]');
@@ -1309,6 +1562,13 @@ $('#hostList').addEventListener('click', async (e) => {
     const pack = state.snippets.find((p) => p.id === editCmd.dataset.pack);
     const cmd = pack && (pack.commands || []).find((c) => c.id === editCmd.dataset.cmdEdit);
     if (pack && cmd) commandModal(pack, cmd);
+    return;
+  }
+  const run = e.target.closest('[data-run-cmd]');
+  if (run) {
+    const pack = state.snippets.find((p) => p.id === run.dataset.pack);
+    const cmd = pack && (pack.commands || []).find((c) => c.id === run.dataset.runCmd);
+    if (cmd) runSnippet(cmd.text);
     return;
   }
   const add = e.target.closest('[data-add-cmd]');
@@ -2646,6 +2906,7 @@ async function connectHost(host, opts) {
     toast('连接失败：' + e.message, 'err');
     renderTabs(); renderHosts();
   }
+  return tab;
 }
 
 async function connectLocal() {
@@ -2972,6 +3233,19 @@ function setStatus(host, text) {
 /* ------------------------------ 命令历史 ------------------------------ */
 function addHistory(host, command) {
   state.history.unshift({ id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), hostId: host.id, hostName: host.name || host.host, command, createdAt: nowIso() });
+  state.history = state.history.slice(0, 500);
+  persist(); syncApi.schedule();
+}
+
+function addHistoryBulk(host, commands) {
+  if (!commands || !commands.length) return;
+  const at = nowIso();
+  commands.forEach((command, i) => {
+    state.history.unshift({
+      id: 'c_' + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 5),
+      hostId: host.id, hostName: host.name || host.host, command, createdAt: at
+    });
+  });
   state.history = state.history.slice(0, 500);
   persist(); syncApi.schedule();
 }
@@ -3324,7 +3598,7 @@ $('#snippetList').onclick = (e) => {
     e.stopPropagation();
     const pack = state.snippets.find((p) => p.id === act.dataset.panelPack);
     const cmd = pack && (pack.commands || []).find((c) => c.id === act.dataset.panelAct);
-    if (cmd) openSnippetActions(cmd);
+    if (cmd) openSnippetActions(cmd, pack && pack.id);
     return;
   }
   const row = e.target.closest('[data-panel-pack]'); if (!row) return;
