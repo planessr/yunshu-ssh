@@ -128,6 +128,7 @@ button { cursor: pointer; }
 }
 .side-panel.open { display: flex; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.panel-mobile-title { display: none; }
 .panel-tabs { display: flex; gap: 2px; }
 .panel-tabs button { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 6px 9px; border-radius: 6px; }
 .panel-tabs button.active { color: var(--text); background: #16202b; }
@@ -958,6 +959,10 @@ button { cursor: pointer; }
   }
   .side-panel .panel-head { height: 48px; padding: 6px 10px; flex: 0 0 48px; }
   .side-panel .panel-foot { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .panel-mobile-title { font-size: 13px; font-weight: 600; color: #e8f1f4; letter-spacing: .2px; padding-left: 4px; }
+  .panel-mobile-title[hidden] { display: none !important; }
+  body:not(.desktop-shell) .panel-mobile-title:not([hidden]) { display: block; }
+  #sidePanel:not([data-mode="files"]):not([data-mode="info"]) .mobile-panel-tabs { display: none !important; }
 }
 
 /* ---------------- Windows：三页布局 + 左侧导航 ---------------- */

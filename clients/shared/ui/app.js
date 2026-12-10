@@ -3263,8 +3263,14 @@ function togglePanel(mode) {
   if (sftp.open && sftp.mode === mode) { panel.classList.remove('open'); sftp.open = false; return; }
   if (!activeHost()) { toast('请先打开一个终端标签', 'err'); return; }
   sftp.open = true; sftp.mode = mode; panel.classList.add('open');
+  panel.dataset.mode = mode;
   document.querySelectorAll('.panel-icons, .panel-tabs').forEach((group) => group.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.panel === mode)));
   const title = $('#panelTitle'); if (title) title.textContent = PANEL_TITLES[mode] || '信息';
+  const mobileTitle = $('#panelMobileTitle');
+  if (mobileTitle) {
+    mobileTitle.textContent = PANEL_TITLES[mode] || '信息';
+    mobileTitle.hidden = mode === 'files' || mode === 'info';
+  }
   $('#panelFiles').hidden = mode !== 'files';
   $('#panelSnippets').hidden = mode !== 'snippets';
   $('#panelInfo').hidden = mode !== 'info';
@@ -4803,6 +4809,7 @@ $('#termDock').addEventListener('click', async (e) => {
   if (tool) {
     const act = tool.dataset.termTool;
     if (act === 'files') { if (termKbOpen) toggleTermKeyboard(); togglePanel('files'); }
+    if (act === 'snippets') { if (termKbOpen) toggleTermKeyboard(); togglePanel('snippets'); }
     if (act === 'history') { openCommandHistory(); }
     if (act === 'theme') {
       const names = Object.keys(TERM_THEMES);

@@ -182,6 +182,7 @@
 
     <aside id="sidePanel" class="side-panel">
       <div class="panel-head">
+        <div class="panel-mobile-title" id="panelMobileTitle" hidden>快捷指令</div>
         <div class="panel-tabs mobile-panel-tabs">
           <button data-panel="files" class="active">文件</button>
           <button data-panel="info">信息</button>
@@ -274,6 +275,9 @@
       <div class="term-toolbar" id="termToolbar" hidden>
         <button data-term-tool="files" title="文件管理" aria-label="文件管理">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l1.8 2h6.9a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2Z"/><path d="M3.5 9.5h17"/></svg>
+        </button>
+        <button data-term-tool="snippets" title="快捷指令" aria-label="快捷指令">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 7.5 4.5 12l4 4.5"/><path d="M15.5 7.5l4 4.5-4 4.5"/><path d="M13.5 5.5l-3 13"/></svg>
         </button>
         <button data-term-tool="history" title="命令历史" aria-label="命令历史">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.8"/><path d="M12 7.6v4.8l3.1 1.9"/></svg>
