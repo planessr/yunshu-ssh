@@ -2386,17 +2386,20 @@ async function connectHost(host, opts) {
     }, true);
     const startAt = (x, y) => {
       const p = cellAtPoint(x, y);
-      if (!p) return;
+      if (!p) return null;
       destroyLoupe();
       termSelAnchor = termSelFocus = p;
       termSelDragging = false;
       updateTermSelection();
+      return p;
     };
     termSelTouch.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
       e.preventDefault(); e.stopPropagation();
       destroyLoupe();
-      startAt(e.touches[0].clientX, e.touches[0].clientY);
+      const t = e.touches[0];
+      const p = startAt(t.clientX, t.clientY);
+      if (p) updateLoupe(t.clientX, t.clientY, p);
     }, { passive: false });
     termSelTouch.addEventListener('touchmove', (e) => {
       if (e.touches.length !== 1 || !termSelAnchor) return;
@@ -2407,7 +2410,7 @@ async function connectHost(host, opts) {
       if (p.row !== termSelAnchor.row || p.col !== termSelAnchor.col) termSelDragging = true;
       termSelFocus = p;
       updateTermSelection();
-      if (termSelDragging) updateLoupe(t.clientX, t.clientY, p);
+      updateLoupe(t.clientX, t.clientY, p);
     }, { passive: false });
     termSelTouch.addEventListener('touchend', (e) => {
       if (!termSelAnchor) return;
