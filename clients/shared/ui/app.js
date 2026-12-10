@@ -3020,8 +3020,8 @@ function renderTabs() {
   const menuBtn = '<button class="icon-btn only-mobile" id="btnMenu" title="主机列表">☰</button>';
   if (!desktopShell) { bar.innerHTML = menuBtn + tabsHtml; return; }
   bar.innerHTML = `
-    <button class="term-avatar" id="termAccount" title="账号">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg>
+    <button class="term-avatar${accountAvatarUrl() ? ' has-img' : ''}" id="termAccount" title="账号">
+      ${accountAvatarMarkup(ACCOUNT_USER_ICON)}
     </button>
     ${tabsHtml}
     <button class="term-plus" id="termNew" title="新建主机连接">＋</button>
@@ -3724,6 +3724,18 @@ function accountDate(value) {
   return d.toISOString().slice(0, 10);
 }
 
+const ACCOUNT_USER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg>';
+const ACCOUNT_LOCK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
+function accountAvatarUrl() {
+  const cfg = state.settings.sync || {};
+  const avatar = cfg.account && cfg.account.user && cfg.account.user.avatar;
+  return cfg.token ? String(avatar || '') : '';
+}
+function accountAvatarMarkup(fallback) {
+  const avatar = accountAvatarUrl();
+  return avatar ? `<img src="${esc(avatar)}" alt="头像" />` : fallback;
+}
+
 function accountDisplayData() {
   const cfg = state.settings.sync || {};
   const a = cfg.account || {};
@@ -4193,7 +4205,7 @@ function renderAccount() {
   const u = a.user || {};
   const name = cfg.token ? (u.nickname || u.username || cfg.username || '已登录') : '未登录';
   const avatar = cfg.token ? String(u.avatar || '') : '';
-  const avatarFallback = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg>';
+  const avatarFallback = ACCOUNT_USER_ICON;
   const avatarHtml = avatar ? `<img src="${esc(avatar)}" alt="头像" />` : avatarFallback;
   $('#accountName').textContent = name;
   if (desktopShell || avatar) {
@@ -4203,6 +4215,13 @@ function renderAccount() {
   }
   const meAvatar = $('#meAvatar');
   if (meAvatar) meAvatar.innerHTML = avatarHtml;
+  const vaultAvatar = $('#vaultAvatar');
+  if (vaultAvatar) vaultAvatar.innerHTML = avatar ? `<img src="${esc(avatar)}" alt="头像" />` : ACCOUNT_LOCK_ICON;
+  const termAccount = $('#termAccount');
+  if (termAccount) {
+    termAccount.innerHTML = avatarHtml;
+    termAccount.classList.toggle('has-img', !!avatar);
+  }
   $('#btnSideSync').disabled = !syncApi.usable();
   renderAccountPopover();
   const meName = $('#meName'); if (meName) meName.textContent = name;
