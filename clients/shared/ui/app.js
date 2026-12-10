@@ -2069,6 +2069,7 @@ async function connectHost(host, opts) {
   // 安卓 WebView 里 xterm 自己的选区既不一定产生，也不一定画得出来。
   // 选字模式改为独立覆盖层：拖动时自己画高亮，松手只保留选区，点「复制」才写剪贴板。
   let termSelecting = false, termSelLayer = null, termSelPaint = null, termSelTouch = null;
+  let termSelBar = null, termSelHostbar = null;
   let termSelPreview = null, termSelCount = null, termSelCopy = null;
   let termSelAnchor = null, termSelFocus = null, termSelDragging = false;
   const termSelScreen = () => wrap.querySelector('.xterm-screen');
@@ -2179,6 +2180,8 @@ async function connectHost(host, opts) {
   const stopTermSelect = () => {
     termSelecting = false;
     if (termSelLayer) { termSelLayer.remove(); termSelLayer = null; }
+    if (termSelBar) { termSelBar.remove(); termSelBar = null; }
+    if (termSelHostbar) { termSelHostbar.style.display = ''; termSelHostbar = null; }
     termSelPaint = termSelTouch = termSelPreview = termSelCount = termSelCopy = null;
     termSelAnchor = termSelFocus = null;
     termSelDragging = false;
@@ -2193,27 +2196,39 @@ async function connectHost(host, opts) {
     try { navigator.vibrate && navigator.vibrate(10); } catch {}
     const layer = document.createElement('div');
     layer.className = 'term-select-layer';
-    layer.innerHTML = `
-      <div class="term-select-touch"></div>
-      <div class="term-select-paint"></div>
-      <div class="term-select-foot">
-        <div class="term-select-preview">按住屏幕拖动选择文字</div>
-        <div class="term-select-row">
-          <span class="term-select-count">也可以直接点一行复制整行</span>
-          <div class="term-select-btns">
-            <button type="button" class="term-select-cancel">取消</button>
-            <button type="button" class="term-select-copy" disabled>复制</button>
-          </div>
-        </div>
-      </div>`;
+    layer.innerHTML = '<div class="term-select-touch"></div><div class="term-select-paint"></div>';
     wrap.appendChild(layer);
     termSelLayer = layer;
     termSelTouch = layer.querySelector('.term-select-touch');
     termSelPaint = layer.querySelector('.term-select-paint');
-    termSelPreview = layer.querySelector('.term-select-preview');
-    termSelCount = layer.querySelector('.term-select-count');
-    termSelCopy = layer.querySelector('.term-select-copy');
-    layer.querySelector('.term-select-cancel').addEventListener('click', (e) => {
+
+    // 操作条放到终端外：优先占用移动端“远程主机”栏的位置，避免挡住终端底部
+    const bar = document.createElement('div');
+    bar.className = 'term-select-bar';
+    bar.innerHTML = `
+      <div class="term-select-preview">按住屏幕拖动选择文字</div>
+      <div class="term-select-row">
+        <span class="term-select-count">也可以直接点一行复制整行</span>
+        <div class="term-select-btns">
+          <button type="button" class="term-select-cancel">取消</button>
+          <button type="button" class="term-select-copy" disabled>复制</button>
+        </div>
+      </div>`;
+    const dock = document.getElementById('termDock');
+    const hostbar = dock && dock.querySelector('.term-hostbar');
+    if (dock && hostbar && !dock.hidden) {
+      dock.insertBefore(bar, hostbar);
+      hostbar.style.display = 'none';
+      termSelHostbar = hostbar;
+    } else {
+      bar.classList.add('floating');
+      wrap.appendChild(bar);
+    }
+    termSelBar = bar;
+    termSelPreview = bar.querySelector('.term-select-preview');
+    termSelCount = bar.querySelector('.term-select-count');
+    termSelCopy = bar.querySelector('.term-select-copy');
+    bar.querySelector('.term-select-cancel').addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation(); stopTermSelect();
     });
     termSelCopy.addEventListener('click', async (e) => {
