@@ -179,7 +179,15 @@ app.get('/api/crypto/public-key', (req, res) => {
 });
 app.use(transport.middleware(transportKey));
 
-app.use(express.static(PUBLIC_DIR, { etag: true, maxAge: '1h', index: false }));
+app.use(express.static(PUBLIC_DIR, {
+  etag: true,
+  maxAge: '1h',
+  index: false,
+  setHeaders(res, filePath) {
+    // 管理后台脚本/样式更新后立即生效，避免浏览器或 CDN 长时间沿用旧版
+    if (/admin\.(?:js|css)$/i.test(filePath)) res.setHeader('Cache-Control', 'no-store, must-revalidate');
+  }
+}));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, version: pkg.version, time: now() }));
 

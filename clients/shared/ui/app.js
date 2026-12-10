@@ -287,9 +287,11 @@ function showTermActionMenu(x, y, actions) {
   });
 }
 
-function openModal(html, onMount) {
-  $('#modalBox').innerHTML = html;
-  enhancePasswordFields($('#modalBox'));
+function openModal(html, onMount, className) {
+  const box = $('#modalBox');
+  box.className = 'modal' + (className ? ` ${className}` : '');
+  box.innerHTML = html;
+  enhancePasswordFields(box);
   $('#modalRoot').hidden = false;
   const close = () => { $('#modalRoot').hidden = true; $('#modalBox').innerHTML = ''; modalCloser = null; };
   modalCloser = close;
@@ -3411,7 +3413,7 @@ async function openFile(name) {
             toast('已保存', 'ok'); close(); loadDir(sftp.path);
           } catch (e) { toast('保存失败：' + e.message, 'err'); b.disabled = false; }
         };
-      });
+      }, 'file-editor-modal');
   } catch (e) { toast('打开失败：' + e.message, 'err'); }
 }
 
@@ -4711,6 +4713,20 @@ function renderTermDock() {
   $('#termHostIcon').innerHTML = osIcon(key);
   $('#termHostName').textContent = host ? (host.name || host.host) : (t.local ? '本地终端' : t.name || '终端');
   $('#termHostDot').hidden = t.status !== 'connected';
+  const sessionBox = $('#termSessions');
+  if (sessionBox) {
+    const items = [...tabs.values()].map((tab) => {
+      const h = state.hosts.find((x) => x.id === tab.hostId);
+      const name = h ? (h.name || h.host) : (tab.local ? '本地终端' : tab.name || '终端');
+      const stateText = tab.status === 'connected' ? '在线' : tab.status === 'connecting' ? '连接中' : tab.status === 'error' ? '失败' : '已关闭';
+      const stateClass = tab.status === 'connected' ? 'ok' : tab.status === 'connecting' ? 'warn' : tab.status === 'error' ? 'err' : '';
+      return `<button class="td-session ${tab.sid === activeSid ? 'active' : ''} ${stateClass}" data-session-sid="${esc(tab.sid)}" title="切换到 ${esc(name)}">
+        <span class="td-session-dot"></span><span class="td-session-name">${esc(name)}</span><span class="td-session-state">${stateText}</span>
+      </button>`;
+    }).join('');
+    sessionBox.innerHTML = `<span class="td-sessions-label">会话 ${tabs.size}</span>${items}`;
+    sessionBox.hidden = tabs.size < 2;
+  }
   $('#termDock').hidden = !((isMobile() || desktopNavMode) && mobilePage === 'terminal');
   $('#termKeyboard').hidden = !termKbOpen;
   renderTermMiniKeys();
@@ -4781,11 +4797,12 @@ $('#termDock').addEventListener('click', async (e) => {
   if (termKey) { termSendKey(TERM_GRID_KEYS[Number(termKey.dataset.termKey)]); return; }
   const customKey = e.target.closest('[data-custom-key]');
   if (customKey) { termSendKey(KEYS[Number(customKey.dataset.customKey)]); return; }
+  const session = e.target.closest('[data-session-sid]');
+  if (session) { activateTab(session.dataset.sessionSid); return; }
   const tool = e.target.closest('[data-term-tool]');
   if (tool) {
     const act = tool.dataset.termTool;
-    if (act === 'layout') { termKbMode = 'custom'; termKbOpen = true; renderTermDock(); }
-    if (act === 'commands') { togglePanel('snippets'); }
+    if (act === 'files') { if (termKbOpen) toggleTermKeyboard(); togglePanel('files'); }
     if (act === 'history') { openCommandHistory(); }
     if (act === 'theme') {
       const names = Object.keys(TERM_THEMES);
@@ -4802,7 +4819,6 @@ $('#termDock').addEventListener('click', async (e) => {
     return;
   }
   if (e.target.closest('#termAdd')) { newConnectionModal(); return; }
-  if (e.target.closest('#termFiles')) { if (termKbOpen) toggleTermKeyboard(); togglePanel('files'); return; }
   if (e.target.closest('#termKbExpand')) { toggleTermKeyboard(true); return; }
   if (e.target.closest('#termKbToggle')) { toggleTermKeyboard(); return; }
   if (e.target.closest('#termHostClose')) {

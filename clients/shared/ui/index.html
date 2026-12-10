@@ -184,7 +184,6 @@
       <div class="panel-head">
         <div class="panel-tabs mobile-panel-tabs">
           <button data-panel="files" class="active">文件</button>
-          <button data-panel="snippets">命令</button>
           <button data-panel="info">信息</button>
         </div>
         <div class="panel-icons desktop-panel-icons">
@@ -255,12 +254,10 @@
           <span class="td-host-dot" id="termHostDot" hidden></span>
           <button class="td-clear" id="termHostClose" title="关闭当前会话">⊗</button>
         </div>
-        <button class="td-round" id="termFiles" title="文件管理" aria-label="文件管理">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l1.8 2h6.9a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2Z"/><path d="M3.5 9.5h17"/></svg>
-        </button>
         <button class="td-round td-plus" id="termAdd" title="连接主机">＋</button>
         <button class="td-abc" id="termKbToggle" title="收起键盘" hidden>ABC</button>
       </div>
+      <div class="td-sessions" id="termSessions" hidden></div>
       <div class="term-mini" id="termMiniBar">
         <div class="term-mini-keys" id="termMiniKeys"></div>
         <button class="td-expand" id="termKbExpand" title="展开键盘">
@@ -275,11 +272,8 @@
         <div class="term-key-grid" id="termKeyGrid"></div>
       </div>
       <div class="term-toolbar" id="termToolbar" hidden>
-        <button data-term-tool="layout" title="键盘布局" aria-label="键盘布局">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>
-        </button>
-        <button data-term-tool="commands" title="快捷指令" aria-label="快捷指令">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 4.5c-2 0-2.6 1-2.6 2.6v2.1c0 1.2-.7 2-1.9 2.2 1.2.2 1.9 1 1.9 2.2v2.1c0 1.6.6 2.6 2.6 2.6"/><path d="M14.5 4.5c2 0 2.6 1 2.6 2.6v2.1c0 1.2.7 2 1.9 2.2-1.2.2-1.9 1-1.9 2.2v2.1c0 1.6-.6 2.6-2.6 2.6"/></svg>
+        <button data-term-tool="files" title="文件管理" aria-label="文件管理">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l1.8 2h6.9a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2Z"/><path d="M3.5 9.5h17"/></svg>
         </button>
         <button data-term-tool="history" title="命令历史" aria-label="命令历史">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.8"/><path d="M12 7.6v4.8l3.1 1.9"/></svg>
