@@ -2156,8 +2156,8 @@ async function connectHost(host, opts) {
       if (to < from) continue;
       const block = document.createElement('div');
       block.className = 'term-select-block';
-      if (row === range.start.row) block.classList.add('start');
-      if (row === range.end.row) block.classList.add('end');
+      if (row === range.start.row) block.classList.add('range-top');
+      if (row === range.end.row) block.classList.add('range-bottom');
       block.style.left = (sr.left - wr.left + from * cellW) + 'px';
       block.style.top = (rowRect.top - wr.top) + 'px';
       block.style.width = ((to - from + 1) * cellW) + 'px';
@@ -2172,11 +2172,18 @@ async function connectHost(host, opts) {
       const line = bufferLine(point.row);
       const maxCol = line ? Math.max(0, line.length - 1) : term.cols - 1;
       const col = Math.max(0, Math.min(point.col, maxCol));
+      const style = state.settings.cursorStyle || 'block';
       const el = document.createElement('div');
-      el.className = 'term-select-handle ' + kind;
+      el.className = 'term-select-handle ' + kind + ' ' + style;
       el.style.left = (sr.left - wr.left + (edge === 'right' ? col + 1 : col) * cellW) + 'px';
-      el.style.top = (rowRect.top - wr.top) + 'px';
-      el.style.height = rowRect.height + 'px';
+      if (style === 'underline') {
+        el.style.top = (rowRect.bottom - wr.top - 2) + 'px';
+        el.style.width = '14px';
+      } else {
+        el.style.top = (rowRect.top - wr.top) + 'px';
+        el.style.height = rowRect.height + 'px';
+        el.style.width = style === 'block' ? '6px' : '2px';
+      }
       termSelPaint.appendChild(el);
     };
     const same = range.start.row === range.end.row && range.start.col === range.end.col;
@@ -2287,12 +2294,21 @@ async function connectHost(host, opts) {
     const curLine = term.buffer.active.getLine(p.row);
     const curCell = curLine && curLine.getCell(p.col);
     const curW = Math.max(1, (curCell && curCell.getWidth()) || 1) * colW;
-    ctx.fillStyle = 'rgba(61, 220, 151, .30)';
-    ctx.fillRect(cellX, cellY, curW - 1, rowH);
-    ctx.strokeStyle = '#7df0bd';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(cellX + .75, cellY + .75, curW - 2.5, rowH - 1.5);
-    // 当前字符若被高亮底色盖住，补画一次
+    const cursorStyle = state.settings.cursorStyle || 'block';
+    if (cursorStyle === 'bar') {
+      ctx.fillStyle = '#3ddc97';
+      ctx.fillRect(cellX, cellY, 2, rowH);
+    } else if (cursorStyle === 'underline') {
+      ctx.fillStyle = '#3ddc97';
+      ctx.fillRect(cellX, cellY + rowH - 2, curW, 2);
+    } else {
+      ctx.fillStyle = 'rgba(61, 220, 151, .30)';
+      ctx.fillRect(cellX, cellY, curW - 1, rowH);
+      ctx.strokeStyle = '#7df0bd';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cellX + .75, cellY + .75, curW - 2.5, rowH - 1.5);
+    }
+    // 当前字符若被底色盖住，补画一次
     if (curCell && curCell.getChars()) {
       ctx.fillStyle = '#ffffff';
       ctx.fillText(curCell.getChars(), cellX, cellY + rowH / 2);
