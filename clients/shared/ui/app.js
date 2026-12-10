@@ -2278,7 +2278,8 @@ async function connectHost(host, opts) {
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = document.documentElement.clientHeight || window.innerHeight;
     const left = Math.min(Math.max(8, x - W / 2), Math.max(8, vw - W - 8));
-    let top = y - H - 16;
+    // 镜片底部与手指留出更大间距，避免拖动时被手掌或拇指挡住。
+    let top = y - H - 42;
     let below = false;
     if (top < 8) { top = y + 20; below = true; }
     top = Math.min(top, Math.max(8, vh - H - 8));
