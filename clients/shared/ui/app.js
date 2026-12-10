@@ -2070,7 +2070,7 @@ async function connectHost(host, opts) {
   // 选字模式改为独立覆盖层：拖动时自己画高亮，松手只保留选区，点「复制」才写剪贴板。
   let termSelecting = false, termSelLayer = null, termSelPaint = null, termSelTouch = null;
   let termSelBar = null, termSelHostbar = null;
-  let termSelCount = null, termSelCopy = null;
+  let termSelCount = null, termSelRange = null, termSelCopy = null;
   let termLoupe = null, termLoupeCanvas = null, termLoupeCtx = null, termLoupeHead = null;
   let termSelAnchor = null, termSelFocus = null, termSelDragging = false;
   const termSelScreen = () => wrap.querySelector('.xterm-screen');
@@ -2156,12 +2156,32 @@ async function connectHost(host, opts) {
       if (to < from) continue;
       const block = document.createElement('div');
       block.className = 'term-select-block';
+      if (row === range.start.row) block.classList.add('start');
+      if (row === range.end.row) block.classList.add('end');
       block.style.left = (sr.left - wr.left + from * cellW) + 'px';
       block.style.top = (rowRect.top - wr.top) + 'px';
       block.style.width = ((to - from + 1) * cellW) + 'px';
       block.style.height = rowRect.height + 'px';
       termSelPaint.appendChild(block);
     }
+    const handle = (point, kind, edge) => {
+      if (!point || point.row < first || point.row > last) return;
+      const rowEl = rowEls[point.row - viewportY];
+      if (!rowEl) return;
+      const rowRect = rowEl.getBoundingClientRect();
+      const line = bufferLine(point.row);
+      const maxCol = line ? Math.max(0, line.length - 1) : term.cols - 1;
+      const col = Math.max(0, Math.min(point.col, maxCol));
+      const el = document.createElement('div');
+      el.className = 'term-select-handle ' + kind;
+      el.style.left = (sr.left - wr.left + (edge === 'right' ? col + 1 : col) * cellW) + 'px';
+      el.style.top = (rowRect.top - wr.top) + 'px';
+      el.style.height = rowRect.height + 'px';
+      termSelPaint.appendChild(el);
+    };
+    const same = range.start.row === range.end.row && range.start.col === range.end.col;
+    handle(termSelAnchor, 'start', 'left');
+    if (!same) handle(termSelFocus, 'end', 'right');
   };
   const updateTermSelection = () => {
     if (!termSelCount || !termSelCopy) return;
@@ -2170,11 +2190,14 @@ async function connectHost(host, opts) {
     if (!text) {
       termSelCount.textContent = '按住拖动选择文字';
       termSelCount.classList.add('muted');
+      if (termSelRange) termSelRange.textContent = '';
       termSelCopy.disabled = true;
       return;
     }
+    const label = (p) => `${p.row - term.buffer.active.viewportY + 1}:${p.col + 1}`;
     termSelCount.classList.remove('muted', 'err');
     termSelCount.textContent = '已选 ' + text.replace(/\n/g, '').length + ' 个字符';
+    if (termSelRange) termSelRange.textContent = `起点 ${label(termSelAnchor)} → 终点 ${label(termSelFocus)}`;
     termSelCopy.disabled = false;
   };
   const destroyLoupe = () => {
@@ -2281,7 +2304,7 @@ async function connectHost(host, opts) {
     if (termSelLayer) { termSelLayer.remove(); termSelLayer = null; }
     if (termSelBar) { termSelBar.remove(); termSelBar = null; }
     if (termSelHostbar) { termSelHostbar.style.display = ''; termSelHostbar = null; }
-    termSelPaint = termSelTouch = termSelCount = termSelCopy = null;
+    termSelPaint = termSelTouch = termSelCount = termSelRange = termSelCopy = null;
     termSelAnchor = termSelFocus = null;
     termSelDragging = false;
     wrap.classList.remove('term-selecting');
@@ -2310,6 +2333,7 @@ async function connectHost(host, opts) {
     bar.innerHTML = `
       <div class="term-select-info">
         <span class="term-select-count">按住拖动选择文字</span>
+        <span class="term-select-range"></span>
       </div>
       <div class="term-select-btns">
         <button type="button" class="term-select-cancel">取消</button>
@@ -2327,6 +2351,7 @@ async function connectHost(host, opts) {
     }
     termSelBar = bar;
     termSelCount = bar.querySelector('.term-select-count');
+    termSelRange = bar.querySelector('.term-select-range');
     termSelCopy = bar.querySelector('.term-select-copy');
     requestAnimationFrame(() => {
       try { fit.fit(); native.resize(sid, term.cols, term.rows); } catch {}
@@ -2389,11 +2414,8 @@ async function connectHost(host, opts) {
       e.preventDefault(); e.stopPropagation();
       destroyLoupe();
       if (!termSelDragging) {
-        const text = bufferLineText(termSelAnchor.row);
-        if (text) {
-          termSelAnchor = { col: 0, row: termSelAnchor.row };
-          termSelFocus = { col: Math.max(0, text.length - 1), row: termSelAnchor.row };
-        }
+        // 单击只设定起点，不再自动扩成整行，避免起点丢失
+        termSelFocus = { col: termSelAnchor.col, row: termSelAnchor.row };
       }
       termSelDragging = false;
       updateTermSelection();

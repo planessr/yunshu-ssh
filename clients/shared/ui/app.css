@@ -1792,6 +1792,20 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
   border-bottom: 1px solid rgba(125, 240, 189, .45);
   box-shadow: inset 0 0 0 1px rgba(61, 220, 151, .08);
 }
+.term-select-block.start { border-left: 2px solid #7df0bd; }
+.term-select-block.end { border-right: 2px solid #7df0bd; }
+.term-select-handle {
+  position: absolute; z-index: 4; width: 2px; transform: translateX(-50%);
+  background: #7df0bd; border-radius: 1px; pointer-events: none;
+  box-shadow: 0 0 7px rgba(61, 220, 151, .55);
+}
+.term-select-handle::after {
+  content: ''; position: absolute; left: 50%; transform: translateX(-50%);
+  width: 9px; height: 9px; border-radius: 50%; background: #3ddc97;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+}
+.term-select-handle.start::after { top: -4px; }
+.term-select-handle.end::after { bottom: -4px; }
 .term-select-bar {
   flex: 0 0 auto; display: flex; align-items: center; gap: 10px;
   margin: 8px 8px 6px; padding: 8px 8px 8px 12px;
@@ -1802,10 +1816,18 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
 .term-select-bar.floating {
   position: absolute; left: 8px; right: 8px; top: 8px; z-index: 70; margin: 0;
 }
-.term-select-info { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.term-select-info {
+  flex: 1; min-width: 0; position: relative; padding-left: 14px;
+  display: flex; flex-direction: column; justify-content: center; gap: 1px;
+}
 .term-select-info::before {
-  content: ''; width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%;
+  content: ''; position: absolute; left: 1px; top: 50%; transform: translateY(-50%);
+  width: 6px; height: 6px; border-radius: 50%;
   background: #3ddc97; box-shadow: 0 0 8px rgba(61, 220, 151, .7);
+}
+.term-select-range {
+  min-width: 0; color: #79a892; font-family: var(--mono); font-size: 10px; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .term-select-count {
   min-width: 0; color: #dff7ea; font-size: 14px; font-weight: 650; letter-spacing: .2px;
