@@ -103,7 +103,7 @@ function currentUser(req) {
     plan: effective.id, planName: effective.name, maxHosts: limits.maxHosts, maxDevices: limits.maxDevices,
     planExpiresAt: effective.id === 'free' ? null : (u.plan_expires_at || null),
     planSource: u.plan_source || 'manual', disabled: !!u.disabled, expiresAt: u.expires_at || null,
-    nickname: u.nickname || '', email: u.email || ''
+    nickname: u.nickname || '', email: u.email || '', avatar: u.avatar || ''
   };
 }
 
@@ -235,7 +235,7 @@ app.post('/api/register', (req, res) => {
     tok, u.id, String(req.body.deviceId || '').slice(0, 64), req.ip,
     `client:${String(req.body.deviceName || 'web').slice(0, 64)}`, now(), now());
   setSessionCookie(res, tok, req);
-  res.json({ ok: true, token: tok, user: { id: u.id, username: u.username, plan: 'free' } });
+  res.json({ ok: true, token: tok, user: { id: u.id, username: u.username, plan: 'free', nickname: u.nickname || '', email: u.email || '', avatar: u.avatar || '' } });
 });
 
 /* 客户端用长期令牌登录，避免把密码存在设备上 */
@@ -264,7 +264,7 @@ app.post('/api/token', (req, res) => {
   db.run('INSERT INTO auth_sessions (token,user_id,device_id,ip,ua,created_at,last_seen) VALUES (?,?,?,?,?,?,?)',
     tok, u.id, did, req.ip,
     `client:${String(deviceName || '').slice(0, 64)}`, now(), now());
-  res.json({ ok: true, token: tok, user: { id: u.id, username: u.username } });
+  res.json({ ok: true, token: tok, user: { id: u.id, username: u.username, nickname: u.nickname || '', email: u.email || '', avatar: u.avatar || '' } });
 });
 
 app.post('/api/login', (req, res) => {
@@ -281,7 +281,7 @@ app.post('/api/login', (req, res) => {
   db.run('INSERT INTO auth_sessions (token,user_id,device_id,ip,ua,created_at,last_seen) VALUES (?,?,?,?,?,?,?)',
     tok, u.id, deviceId, req.ip, req.headers['user-agent'] || '', now(), now());
   setSessionCookie(res, tok, req);
-  res.json({ ok: true, user: { id: u.id, username: u.username } });
+  res.json({ ok: true, user: { id: u.id, username: u.username, nickname: u.nickname || '', email: u.email || '', avatar: u.avatar || '' } });
 });
 
 app.post('/api/logout', requireAuth, (req, res) => {
@@ -296,11 +296,52 @@ app.get('/api/me', requireAuth, (req, res) => {
       id: req.user.id, username: req.user.username, isAdmin: req.user.isAdmin,
       plan: req.user.plan, planName: req.user.planName, planExpiresAt: req.user.planExpiresAt,
       maxHosts: req.user.maxHosts, maxDevices: req.user.maxDevices,
-      expiresAt: req.user.expiresAt, nickname: req.user.nickname || '', email: req.user.email || ''
+      expiresAt: req.user.expiresAt, nickname: req.user.nickname || '', email: req.user.email || '',
+      avatar: req.user.avatar || ''
     },
     usage: userUsage(req.user.id),
     prefs: readPrefs(req.user.id),
   });
+});
+
+/* 客户端资料：昵称、邮箱、头像。头像以压缩后的 data URL 保存在账号里，随 /api/me 下发给所有客户端 */
+app.patch('/api/profile', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const u = db.get('SELECT * FROM users WHERE id = ?', req.user.id);
+  if (!u) return res.status(404).json({ error: '用户不存在' });
+
+  let nickname = u.nickname || '';
+  if (b.nickname !== undefined) {
+    nickname = String(b.nickname || '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+    if ([...nickname].length > 32) return res.status(400).json({ error: '昵称最多 32 个字符' });
+  }
+
+  let email = u.email || '';
+  if (b.email !== undefined) {
+    email = String(b.email || '').trim().slice(0, 120);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: '邮箱格式不正确' });
+  }
+
+  let avatar = u.avatar || '';
+  if (b.avatar !== undefined) {
+    const raw = String(b.avatar || '');
+    if (!raw) avatar = '';
+    else {
+      const m = raw.match(/^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=\s]+)$/i);
+      if (!m) return res.status(400).json({ error: '头像格式不支持，请选择 JPG、PNG 或 WEBP 图片' });
+      let bytes;
+      try { bytes = Buffer.from(m[2].replace(/\s+/g, ''), 'base64'); }
+      catch { return res.status(400).json({ error: '头像数据不完整，请重新选择' }); }
+      if (!bytes.length) return res.status(400).json({ error: '头像数据为空，请重新选择' });
+      if (bytes.length > 512 * 1024) return res.status(400).json({ error: '头像不能超过 512KB，请重新选择' });
+      avatar = raw.replace(/\s+/g, '');
+    }
+  }
+
+  db.run('UPDATE users SET nickname=?, email=?, avatar=? WHERE id=?', nickname, email, avatar, req.user.id);
+  const user = { id: req.user.id, username: req.user.username, nickname, email, avatar };
+  broadcast(req.user.id, 'profile.updated', user);
+  res.json({ ok: true, user });
 });
 
 app.post('/api/password', requireAuth, (req, res) => {
@@ -376,7 +417,7 @@ function userRowPublic(u) {
     plan: u.plan, effectivePlan: effective.id, planName: effective.name,
     maxHosts: limits.maxHosts, maxDevices: limits.maxDevices,
     planExpiresAt: u.plan_expires_at || null, planSource: u.plan_source || 'manual',
-    expiresAt: u.expires_at || null, nickname: u.nickname || '', email: u.email || '',
+    expiresAt: u.expires_at || null, nickname: u.nickname || '', email: u.email || '', avatar: u.avatar || '',
     createdAt: u.created_at, usage, onlineDevices: onlineDeviceIds(u.id).size
   };
 }
@@ -791,8 +832,9 @@ app.delete('/api/devices/:id', requireAuth, (req, res) => {
 /* ---------------------- 客户端同步（整包快照，最后写入者胜） ---------------------- */
 app.get('/api/sync', requireAuth, (req, res) => {
   const row = db.get('SELECT * FROM sync_blobs WHERE user_id = ?', req.user.id);
-  if (!row) return res.json({ updatedAt: null, blob: null });
-  res.json({ updatedAt: row.updated_at, blob: decrypt(row.data, key) });
+  const profile = { nickname: req.user.nickname || '', email: req.user.email || '', avatar: req.user.avatar || '' };
+  if (!row) return res.json({ updatedAt: null, blob: null, profile });
+  res.json({ updatedAt: row.updated_at, blob: decrypt(row.data, key), profile });
 });
 
 app.put('/api/sync', requireAuth, (req, res) => {

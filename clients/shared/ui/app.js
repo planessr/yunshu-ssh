@@ -367,6 +367,12 @@ function renderAccountPopover() {
   if (!name || !email || !plan) return;
   name.textContent = logged ? a.nickname : '未登录';
   email.textContent = logged ? a.email : '登录后同步主机、私钥与历史';
+  const av = $('#acpAvatar');
+  if (av) {
+    av.innerHTML = logged && a.avatar
+      ? `<img src="${esc(a.avatar)}" alt="头像" />`
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg>';
+  }
   plan.textContent = logged ? a.planLabel.toUpperCase() : '本地模式';
   plan.className = 'acp-plan ' + (logged ? (a.isPro ? 'pro' : 'free') : 'local');
   if (logout) logout.hidden = !logged;
@@ -502,6 +508,7 @@ const syncApi = {
     try {
       const res = await this.request('/api/sync', 'GET');
       this.cfg.serverUpdatedAt = res.data.updatedAt || '';
+      if (res.data.profile) applyAccountProfile(res.data.profile, true);
       if (res.data.blob) mergeSnapshot(JSON.parse(res.data.blob));
       persist(true);
       renderSide();
@@ -2197,11 +2204,11 @@ async function connectHost(host, opts) {
       let centerY = rowRect.top - wr.top + rowRect.height / 2;
       let inside = false;
       if (kind === 'start') {
-        centerY = rowRect.top - wr.top - 10;
-        if (centerY < 12) { centerY = rowRect.top - wr.top + rowRect.height / 2; inside = true; }
+        centerY = rowRect.top - wr.top - 15;
+        if (centerY < 18) { centerY = rowRect.top - wr.top + rowRect.height / 2; inside = true; }
       } else {
-        centerY = rowRect.bottom - wr.top + 10;
-        if (centerY > wr.height - 12) { centerY = rowRect.top - wr.top + rowRect.height / 2; inside = true; }
+        centerY = rowRect.bottom - wr.top + 15;
+        if (centerY > wr.height - 18) { centerY = rowRect.top - wr.top + rowRect.height / 2; inside = true; }
       }
       el.className = 'term-select-handle ' + kind + (inside ? ' inside' : '') + (termSelAdjust === kind ? ' active' : '');
       el.dataset.kind = kind;
@@ -2256,7 +2263,7 @@ async function connectHost(host, opts) {
     const bg = theme.bg || '#07100c';
     const fg = state.settings.textColor || theme.fg || '#d7e2ea';
     const currentText = isLightColor(bg) ? fg : '#ffffff';
-    const D = 92, R = D / 2;
+    const W = 104, H = 52;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (!termLoupe) {
       termLoupe = document.createElement('div');
@@ -2264,17 +2271,17 @@ async function connectHost(host, opts) {
       termLoupe.innerHTML = '<canvas class="term-loupe-canvas"></canvas>';
       document.body.appendChild(termLoupe);
       termLoupeCanvas = termLoupe.querySelector('.term-loupe-canvas');
-      termLoupeCanvas.width = D * dpr;
-      termLoupeCanvas.height = D * dpr;
+      termLoupeCanvas.width = W * dpr;
+      termLoupeCanvas.height = H * dpr;
       termLoupeCtx = termLoupeCanvas.getContext('2d');
     }
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = document.documentElement.clientHeight || window.innerHeight;
-    const left = Math.min(Math.max(8, x - D / 2), Math.max(8, vw - D - 8));
-    let top = y - D - 16;
+    const left = Math.min(Math.max(8, x - W / 2), Math.max(8, vw - W - 8));
+    let top = y - H - 16;
     let below = false;
     if (top < 8) { top = y + 20; below = true; }
-    top = Math.min(top, Math.max(8, vh - D - 8));
+    top = Math.min(top, Math.max(8, vh - H - 8));
     termLoupe.style.left = left + 'px';
     termLoupe.style.top = top + 'px';
     termLoupe.style.setProperty('--lens-bg', bg);
@@ -2286,33 +2293,30 @@ async function connectHost(host, opts) {
 
     const ctx = termLoupeCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, D, D);
+    ctx.clearRect(0, 0, W, H);
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(R, R, R - 1, 0, Math.PI * 2);
-    ctx.clip();
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, D, D);
+    ctx.fillRect(0, 0, W, H);
 
-    // iOS 风格的小圆放大镜：放大手指下的区域，当前字符保持居中。
+    // iOS 风格的圆角长方形镜片：放大手指下的区域，当前字符保持居中。
     const scale = 1.72;
     const rowH = Math.max(14, cellH * scale);
     const colW = Math.max(8, cellW * scale);
-    const currentX = R - colW / 2;
-    const currentY = R - rowH / 2;
+    const currentX = W / 2 - colW / 2;
+    const currentY = H / 2 - rowH / 2;
     ctx.font = `${Math.round(rowH * 0.92)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
-    const spanRows = Math.ceil(R / rowH) + 2;
-    const spanCols = Math.ceil(R / colW) + 2;
+    const spanRows = Math.ceil(H / 2 / rowH) + 2;
+    const spanCols = Math.ceil(W / 2 / colW) + 2;
     for (let dr = -spanRows; dr <= spanRows; dr++) {
       const row = localRow + dr;
       if (row < 0 || row >= rowEls.length) continue;
       const line = term.buffer.active.getLine(p.row + dr);
       if (!line) continue;
       const y = currentY + dr * rowH;
-      if (y < -rowH || y > D + rowH) continue;
+      if (y < -rowH || y > H + rowH) continue;
       for (let dc = -spanCols; dc <= spanCols; dc++) {
         const col = p.col + dc;
         if (col < 0 || col >= term.cols) continue;
@@ -2322,7 +2326,7 @@ async function connectHost(host, opts) {
         if (width === 0) continue;
         const chars = cell.getChars() || ' ';
         const cx = currentX + dc * colW;
-        if (cx < -colW || cx > D + colW) continue;
+        if (cx < -colW || cx > W + colW) continue;
         const isCurrent = dr === 0 && dc === 0;
         if (isCurrent) {
           ctx.fillStyle = hexToRgba(accent, .16);
@@ -2338,12 +2342,12 @@ async function connectHost(host, opts) {
       }
     }
 
-    // 镜片四周的暗角，让圆形边界更接近 iOS 的玻璃放大镜。
-    const vignette = ctx.createRadialGradient(R, R, D * 0.22, R, R, R);
+    // 镜片四周的暗角，让圆角矩形边界更接近 iOS 的玻璃放大镜。
+    const vignette = ctx.createRadialGradient(W / 2, H / 2, H * 0.16, W / 2, H / 2, Math.max(W, H) * 0.72);
     vignette.addColorStop(0, 'rgba(0,0,0,0)');
-    vignette.addColorStop(1, 'rgba(0,0,0,.42)');
+    vignette.addColorStop(1, 'rgba(0,0,0,.38)');
     ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, D, D);
+    ctx.fillRect(0, 0, W, H);
     ctx.restore();
   };
   const pointAfter = (a, b) => a && b && (a.row > b.row || (a.row === b.row && a.col > b.col));
@@ -3450,6 +3454,7 @@ function accountDisplayData() {
     username,
     nickname: u.nickname || (username.includes('@') ? username.split('@')[0] : username) || '未登录',
     email: u.email || (username.includes('@') ? username : '未绑定邮箱'),
+    avatar: u.avatar || '',
     plan,
     planName,
     planLabel: (plan === 'pro' || plan === 'free' || plan === 'custom') ? accountPlanLabel(plan) : planName,
@@ -3468,7 +3473,10 @@ function renderAccountPage() {
   const body = $('#accountBody');
   if (!body) return;
   const a = accountDisplayData();
-  const avatar = `<span class="acct-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg></span>`;
+  const avatarInner = a.avatar
+    ? `<img src="${esc(a.avatar)}" alt="头像" />`
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg>';
+  const avatar = `<span class="acct-avatar">${avatarInner}</span>`;
   const crown = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l4 3 4-6 4 6 4-3-2 10H6z"/></svg>`;
   const row = (label, value) => `<div class="acct-usage-row"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
   const planClass = a.isPro ? 'pro' : 'free';
@@ -3479,10 +3487,20 @@ function renderAccountPage() {
   const msIco = ms === 'busy' ? '<span class="sync-spin"></span>' : ms === 'ok' ? '<span class="sync-check">✓</span>' : ms === 'err' ? '<span class="sync-x">✕</span>' : '⇅';
   const msText = ms === 'busy' ? '正在同步，请稍候…' : ms === 'ok' ? '同步成功，已拉取并上传' : ms === 'err' ? '同步失败，请检查网络或账号' : '同步一次：先拉取云端，再上传本地';
   body.innerHTML = `
-    <div class="acct-hero">${avatar}</div>
+    <div class="acct-hero">
+      <button class="acct-avatar-btn" data-acct="avatar" type="button" title="更换头像" aria-label="更换头像">${avatar}<span class="acct-avatar-cam">＋</span></button>
+      <span class="acct-avatar-hint">点击头像上传或更换</span>
+      <input id="acctAvatarInput" class="acct-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" />
+    </div>
     <section class="acct-card">
-      <div class="acct-field"><span class="acct-label">昵称</span><div class="acct-value">${esc(a.nickname)}</div></div>
-      <div class="acct-field"><span class="acct-label">邮箱</span><div class="acct-value">${esc(a.email)}</div></div>
+      <div class="acct-field">
+        <span class="acct-label">昵称</span>
+        <div class="acct-value-line"><div class="acct-value">${esc(a.nickname)}</div><button class="acct-edit" data-acct="profile" type="button">修改</button></div>
+      </div>
+      <div class="acct-field">
+        <span class="acct-label">邮箱</span>
+        <div class="acct-value-line"><div class="acct-value">${esc(a.email)}</div><button class="acct-edit" data-acct="profile" type="button">修改</button></div>
+      </div>
       <div class="acct-field"><span class="acct-label">当前计划</span><div><span class="acct-plan ${planClass}">${a.isPro ? crown : ''}${esc(a.planLabel)}</span></div></div>
       <div class="acct-field acct-expire"><span class="acct-label">到期时间</span>
         <div class="acct-expire-row"><b>${esc(a.expiresAt)}</b><button class="acct-renew" data-acct="renew">↻ 续费当前套餐</button></div>
@@ -3520,6 +3538,95 @@ function renderAccountPage() {
     <button class="acct-logout" data-acct="logout">退出登录</button>
     <button class="acct-delete" data-acct="delete">删除账户</button>
   `;
+}
+
+function applyAccountProfile(user, silent) {
+  const cfg = state.settings.sync || {};
+  if (!cfg.account) cfg.account = {};
+  cfg.account.user = Object.assign({}, cfg.account.user || {}, user || {});
+  if (user && user.username) cfg.username = user.username;
+  persist(true);
+  renderAccount();
+  if (!silent && (mobilePage === 'account' || desktopPage === 'account')) renderAccountPage();
+}
+
+/* 头像在上传前缩成 256px 方图，避免把几 MB 的原图塞进账号数据库 */
+function avatarToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('没有选择图片'));
+    const type = String(file.type || '');
+    const name = String(file.name || '');
+    if (!/^image\//i.test(type) && !(type === '' && /\.(png|jpe?g|webp)$/i.test(name))) return reject(new Error('请选择 JPG、PNG 或 WEBP 图片'));
+    if (file.size > 12 * 1024 * 1024) return reject(new Error('图片不能超过 12MB'));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+        const sx = ((img.naturalWidth || img.width) - side) / 2;
+        const sy = ((img.naturalHeight || img.height) - side) / 2;
+        ctx.fillStyle = '#161c22';
+        ctx.fillRect(0, 0, size, size);
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        const data = canvas.toDataURL('image/jpeg', 0.86);
+        URL.revokeObjectURL(url);
+        if (!data || data.length < 32) return reject(new Error('图片处理失败，请换一张'));
+        resolve(data);
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        reject(e);
+      }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读取失败，请换一张')); };
+    img.src = url;
+  });
+}
+
+async function changeAccountAvatar(file) {
+  if (!file) return;
+  const input = $('#acctAvatarInput');
+  toast('正在处理头像…');
+  try {
+    const avatar = await avatarToDataUrl(file);
+    const res = await syncApi.request('/api/profile', 'PATCH', { avatar });
+    applyAccountProfile(res.data && res.data.user);
+    toast('头像已更新，已同步到账号', 'ok');
+  } catch (e) {
+    toast('头像更新失败：' + e.message, 'err');
+  } finally {
+    if (input) input.value = '';
+  }
+}
+
+function editProfileModal() {
+  const a = accountDisplayData();
+  openModal(`<h2>编辑资料</h2>
+    <div class="sub">昵称和头像会显示在你的账号里，并同步到所有登录同一账号的客户端。邮箱只作为账号资料保存。</div>
+    <div class="field"><label>昵称</label><input id="profileNick" maxlength="32" autocomplete="nickname" value="${esc(a.nickname === '未登录' ? '' : a.nickname)}" placeholder="例如：运维小张"></div>
+    <div class="field"><label>邮箱</label><input id="profileEmail" type="email" autocomplete="email" value="${esc(a.email === '未绑定邮箱' ? '' : a.email)}" placeholder="name@example.com"></div>
+    <div class="modal-actions"><button class="ghost" id="profileCancel">取消</button><button class="primary" id="profileSave">保存</button></div>`, (close) => {
+    $('#profileCancel').onclick = close;
+    $('#profileSave').onclick = async () => {
+      const nickname = $('#profileNick').value.trim();
+      const email = $('#profileEmail').value.trim();
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toast('邮箱格式不正确', 'err');
+      const btn = $('#profileSave');
+      btn.disabled = true; btn.textContent = '保存中…';
+      try {
+        const res = await syncApi.request('/api/profile', 'PATCH', { nickname, email });
+        applyAccountProfile(res.data && res.data.user);
+        close();
+        toast('资料已保存，已同步到账号', 'ok');
+      } catch (e) {
+        toast('保存失败：' + e.message, 'err');
+        btn.disabled = false; btn.textContent = '保存';
+      }
+    };
+  });
 }
 
 async function refreshAccountPage() {
@@ -3800,12 +3907,17 @@ function renderAccount() {
   const a = cfg.account || {};
   const u = a.user || {};
   const name = cfg.token ? (u.nickname || u.username || cfg.username || '已登录') : '未登录';
+  const avatar = cfg.token ? String(u.avatar || '') : '';
+  const avatarFallback = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg>';
+  const avatarHtml = avatar ? `<img src="${esc(avatar)}" alt="头像" />` : avatarFallback;
   $('#accountName').textContent = name;
-  if (desktopShell) {
-    $('#accountAvatar').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="4.6"/><path d="M4.2 20c.9-4.3 4-6.6 7.8-6.6s6.9 2.3 7.8 6.6"/></svg>';
+  if (desktopShell || avatar) {
+    $('#accountAvatar').innerHTML = avatarHtml;
   } else {
     $('#accountAvatar').textContent = cfg.token ? String(name).slice(0, 1).toUpperCase() : '云';
   }
+  const meAvatar = $('#meAvatar');
+  if (meAvatar) meAvatar.innerHTML = avatarHtml;
   $('#btnSideSync').disabled = !syncApi.usable();
   renderAccountPopover();
   const meName = $('#meName'); if (meName) meName.textContent = name;
@@ -3895,10 +4007,19 @@ $('#search').oninput = (e) => { activeFilter = e.target.value; renderSide(); };
 $('#mobileVault').onclick = () => { if (isMobile() || desktopNavMode) openAccountPage(); else openAccountPanel(); };
 $('#meAccount').onclick = () => { if (isMobile() || desktopNavMode) openAccountPage(); else openAccountPanel(); };
 $('#btnAccountBack').onclick = () => { if (desktopShell) closeDesktopPage(); else showMobilePage('me'); };
+$('#accountBody').addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'acctAvatarInput') changeAccountAvatar(e.target.files && e.target.files[0]);
+});
 $('#accountBody').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-acct]');
   if (!btn) return;
   const act = btn.dataset.acct;
+  if (act === 'avatar') {
+    const input = $('#acctAvatarInput');
+    if (input) input.click();
+    return;
+  }
+  if (act === 'profile') return editProfileModal();
   if (act === 'renew') return planModal(true);
   if (act === 'plans') return planModal(false);
   if (act === 'syncnow') {

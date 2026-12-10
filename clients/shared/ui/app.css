@@ -1806,7 +1806,7 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
 }
 .term-select-handle::before {
   content: ''; position: absolute; left: 50%; transform: translateX(-50%);
-  width: 2px; height: 7px; border-radius: 1px;
+  width: 2px; height: 11px; border-radius: 1px;
   background: var(--sel-accent, #3ddc97);
   box-shadow: 0 0 6px var(--sel-halo, rgba(61, 220, 151, .55));
 }
@@ -1869,24 +1869,51 @@ body.desktop-shell .dev-del.current { border-color: rgba(244,63,94,.42); color: 
 .term-select-copy:active { background: #53e7a7 !important; }
 .term-select-copy:disabled { opacity: .35; box-shadow: none; }
 
-/* iOS 风格圆形放大镜：只占 92px，跟随手指并放大当前字符 */
+/* iOS 风格圆角长方形放大镜：小尺寸，跟随手指并放大当前字符 */
 .term-loupe {
-  position: fixed; z-index: 95; width: 92px; height: 92px;
-  border-radius: 50%; background: var(--lens-bg, #07100c);
-  box-shadow: 0 14px 30px rgba(0, 0, 0, .58), 0 0 0 1.5px var(--lens-accent, #3ddc97), inset 0 0 18px rgba(0, 0, 0, .42);
+  position: fixed; z-index: 95; width: 104px; height: 52px;
+  border-radius: 14px; background: var(--lens-bg, #07100c);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, .58), 0 0 0 1.5px var(--lens-accent, #3ddc97), inset 0 0 14px rgba(0, 0, 0, .38);
   animation: termLoupePop .12s cubic-bezier(.2, .9, .3, 1.15);
   transform-origin: 50% 100%; overflow: hidden; pointer-events: none;
 }
 @keyframes termLoupePop {
-  from { opacity: 0; transform: scale(.82); }
+  from { opacity: 0; transform: scale(.88); }
   to { opacity: 1; transform: scale(1); }
 }
 .term-loupe::before {
-  content: ''; position: absolute; inset: 0; z-index: 2; border-radius: 50%;
-  background: linear-gradient(135deg, rgba(255, 255, 255, .16), transparent 36%, rgba(255, 255, 255, .03) 55%, rgba(0, 0, 0, .22));
+  content: ''; position: absolute; inset: 0; z-index: 2; border-radius: 14px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .14), transparent 38%, rgba(255, 255, 255, .02) 58%, rgba(0, 0, 0, .18));
   pointer-events: none;
 }
 .term-loupe-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  display: block; border-radius: 50%; background: var(--lens-bg, #07100c);
+  display: block; border-radius: 14px; background: var(--lens-bg, #07100c);
 }
+
+/* 账号资料：头像、昵称、邮箱 */
+.acct-avatar-btn {
+  position: relative; display: block; width: fit-content; height: fit-content;
+  padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer;
+}
+.acct-avatar-btn:active .acct-avatar { transform: scale(.96); }
+.acct-avatar-btn .acct-avatar { transition: transform .16s ease; }
+.acct-avatar-cam {
+  position: absolute; right: -4px; bottom: -4px; width: 25px; height: 25px;
+  border-radius: 50%; display: grid; place-items: center;
+  background: #3ddc97; color: #06120c; font-size: 16px; font-weight: 700; line-height: 1;
+  box-shadow: 0 2px 8px rgba(0,0,0,.4);
+}
+.acct-avatar-hint { display: block; margin-top: 8px; color: #7f8c99; font-size: 10.5px; }
+.acct-avatar-input { display: none; }
+.acct-avatar img, #accountAvatar img, #meAvatar img, #acpAvatar img {
+  display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit;
+}
+.acct-value-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.acct-value-line .acct-value { min-width: 0; flex: 1 1 auto; }
+.acct-edit {
+  flex: 0 0 auto; height: 26px; padding: 0 10px; border: 1px solid #2a3943;
+  border-radius: 13px; background: #151d24; color: #9fd9bd; font-size: 10.5px;
+}
+.acct-edit:active { background: #1c2831; }
+body.desktop-shell .acct-edit, body.desktop-nav .acct-edit { border-radius: 6px; }

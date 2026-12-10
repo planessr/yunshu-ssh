@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS users (
   max_devices INTEGER NOT NULL DEFAULT 2,
   disabled INTEGER NOT NULL DEFAULT 0,
   expires_at TEXT,
+  nickname TEXT,
+  email TEXT,
+  avatar TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -184,6 +187,7 @@ function migrate(db) {
     ['expires_at', 'TEXT'],
     ['nickname', 'TEXT'],
     ['email', 'TEXT'],
+    ['avatar', 'TEXT'],
     ['plan_expires_at', 'TEXT'],
     ['plan_source', "TEXT NOT NULL DEFAULT 'manual'"]
   ];

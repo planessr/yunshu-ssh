@@ -50,7 +50,17 @@ public class MainActivity extends Activity {
                 try {
                     Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("*/*");
+                    String[] accept = params.getAcceptTypes();
+                    String mime = "*/*";
+                    if (accept != null && accept.length > 0) {
+                        boolean allImages = true;
+                        for (String one : accept) {
+                            if (one == null || one.isEmpty() || !one.startsWith("image/")) { allImages = false; break; }
+                        }
+                        if (allImages) mime = "image/*";
+                        else if (accept[0] != null && !accept[0].isEmpty()) mime = accept[0];
+                    }
+                    intent.setType(mime);
                     if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
                         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                     }
