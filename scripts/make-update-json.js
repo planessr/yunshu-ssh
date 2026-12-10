@@ -46,7 +46,7 @@ try {
   const seedPath = require('path').join(__dirname, 'update-history-seed.json');
   if (fs.existsSync(seedPath)) {
     const seed = JSON.parse(fs.readFileSync(seedPath, 'utf8'));
-    if (Array.isArray(seed)) history = history.concat(seed);
+    if (Array.isArray(seed)) history = history.concat(seed).filter((x) => Number(x && x.build) >= 60);
   }
 } catch (e) {
   console.warn('读取历史更新种子失败：', e.message);
@@ -58,7 +58,7 @@ history = history
   .filter((x) => { const b = Number(x.build); if (seen.has(b)) return false; seen.add(b); return true; })
   .slice(0, 5);
 const current = { version, build: run, commit, commitMessage, notes, publishedAt: now };
-const fullHistory = [current];
+const fullHistory = [current, ...history].slice(0, 6);
 
 const manifest = {
   version,
