@@ -178,6 +178,9 @@ button { cursor: pointer; }
   background: #0d131a; border: 1px solid #1e2a36; border-radius: 14px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,.6);
 }
 .modal h2 { margin: 0 0 4px; font-size: 16px; }
+.modal-brand-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.modal-brand-head h2 { margin: 0; }
+.modal-logo { width: 44px; height: 44px; flex: 0 0 44px; display: block; border-radius: 10px; }
 .modal .sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; line-height: 1.7; }
 
 .field { margin-bottom: 12px; }

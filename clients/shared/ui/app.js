@@ -3668,7 +3668,7 @@ function openSyncModal(mode = 'login', preset = {}) {
   const reg = mode === 'register';
   const url = preset.url != null ? preset.url : (state.settings.sync.url || BUILTIN_SYNC_URL);
   const user = preset.user != null ? preset.user : state.settings.sync.username;
-  openModal(`<h2>${reg ? '注册云枢' : '登录云枢'}</h2>
+  openModal(`<div class="modal-brand-head"><img class="modal-logo" src="logo.png" alt="云枢" /><h2>${reg ? '注册云枢' : '登录云枢'}</h2></div>
     <div class="sub">${reg
       ? '用管理员发的邀请码注册，免费版含 5 台主机、2 台设备。'
       : '登录并开通订阅后，主机、私钥、命令历史、传输记录会在 Windows、macOS 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
