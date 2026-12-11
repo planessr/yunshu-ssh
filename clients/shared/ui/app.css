@@ -2068,15 +2068,15 @@ body.desktop-shell #tabs .term-side-btn svg {
 body.desktop-shell:not(.term-focus) #tabs .term-side-btn { display: none; }
 
 /* 顶栏更紧凑，终端整体上提；侧栏展开时主区域变窄，ResizeObserver 自动重排 */
-body.desktop-shell #tabs { height: 52px; flex: 0 0 52px; padding: 0 12px; gap: 5px; }
-body.desktop-shell #tabs .term-avatar { width: 36px; height: 36px; flex: 0 0 36px; }
-body.desktop-shell #tabs .term-avatar svg { width: 21px; height: 21px; }
-body.desktop-shell #tabs .tab { height: 34px; }
-body.desktop-shell #tabs .term-plus { width: 34px; height: 34px; flex: 0 0 34px; font-size: 19px; }
-body.desktop-shell #tabs .term-panel-btn { width: 34px; height: 34px; flex: 0 0 34px; }
+body.desktop-shell #tabs { height: 48px; flex: 0 0 48px; padding: 0 12px; gap: 5px; }
+body.desktop-shell #tabs .term-avatar { width: 40px; height: 40px; flex: 0 0 40px; }
+body.desktop-shell #tabs .term-avatar svg { width: 23px; height: 23px; }
+body.desktop-shell #tabs .tab { height: 32px; }
+body.desktop-shell #tabs .term-plus { width: 32px; height: 32px; flex: 0 0 32px; font-size: 18px; }
+body.desktop-shell #tabs .term-panel-btn { width: 32px; height: 32px; flex: 0 0 32px; }
 body.desktop-shell #tabs .term-panel-btn svg { width: 19px; height: 19px; }
-body.desktop-shell .term-wrap { inset: 0 8px 6px; padding: 0; }
-body.desktop-shell .side-panel { top: 64px; }
+body.desktop-shell .term-wrap { inset: 0 8px 28px; padding: 0; }
+body.desktop-shell .side-panel { top: 60px; }
 
 /* 侧栏右上角的收起按钮：只在桌面终端展开侧栏时出现 */
 #btnSsClose { display: none; }
@@ -2088,3 +2088,5 @@ body.desktop-shell.ss-sidebar #btnSsClose {
 }
 body.desktop-shell.ss-sidebar #btnSsClose:hover { background: #16202a; color: #fff; }
 body.desktop-shell.ss-sidebar .account-bar { align-items: center; }
+/* 侧栏展开后左侧已有账号头像，顶栏不重复显示 */
+body.desktop-shell.ss-sidebar #tabs .term-avatar { display: none; }

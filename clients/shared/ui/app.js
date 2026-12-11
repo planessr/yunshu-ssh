@@ -3038,11 +3038,11 @@ function renderTabs() {
   const menuBtn = '<button class="icon-btn only-mobile" id="btnMenu" title="主机列表">☰</button>';
   if (!desktopShell) { bar.innerHTML = menuBtn + tabsHtml; return; }
   bar.innerHTML = `
-    <button class="term-side-btn" id="termSideToggle" title="主机列表（不中断会话）" aria-label="主机列表">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg>
-    </button>
     <button class="term-avatar${accountAvatarUrl() ? ' has-img' : ''}" id="termAccount" title="账号">
       ${accountAvatarMarkup(ACCOUNT_USER_ICON)}
+    </button>
+    <button class="term-side-btn" id="termSideToggle" title="主机列表（不中断会话）" aria-label="主机列表">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg>
     </button>
     ${tabsHtml}
     <button class="term-plus" id="termNew" title="新建主机连接">＋</button>
