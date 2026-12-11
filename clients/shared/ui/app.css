@@ -2037,3 +2037,54 @@ body.desktop-shell .acct-edit, body.desktop-nav .acct-edit { border-radius: 6px;
   .file-editor-modal { width: calc(100vw - 18px); padding: 16px; }
   .file-editor-modal #editor { height: 58vh; min-height: 260px; font-size: 13px; }
 }
+
+/* ================= Windows：终端页呼出侧栏（不中断会话） ================= */
+.ss-mask {
+  position: fixed; inset: 0; z-index: 118;
+  background: rgba(3, 6, 9, .52);
+  animation: ssMaskIn .16s ease-out;
+}
+.ss-mask[hidden] { display: none !important; }
+@keyframes ssMaskIn { from { opacity: 0; } to { opacity: 1; } }
+
+body.desktop-shell #tabs .term-side-btn {
+  width: 38px; height: 38px; flex: 0 0 38px; margin-right: 8px;
+  display: grid; place-items: center; padding: 0;
+  border: 1px solid #1d252d; border-radius: 9px; background: #0b1015; color: #cfd9e2;
+}
+body.desktop-shell #tabs .term-side-btn:hover { background: #141c24; border-color: #2a353f; color: #fff; }
+body.desktop-shell #tabs .term-side-btn svg {
+  width: 20px; height: 20px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round;
+}
+/* 只有进入会话（终端页）时这个按钮才有意义，主机页侧栏本来就露着 */
+body.desktop-shell:not(.term-focus) #tabs .term-side-btn { display: none; }
+
+body.desktop-shell.ss-sidebar #sidebar,
+body.desktop-shell.term-focus.ss-sidebar #sidebar {
+  display: flex !important;
+  position: fixed; top: 0; bottom: 0; left: 0; width: 236px;
+  z-index: 120; box-shadow: 26px 0 70px rgba(0, 0, 0, .66);
+  animation: ssSideIn .16s ease-out;
+}
+@keyframes ssSideIn { from { transform: translateX(-16px); opacity: .35; } to { transform: none; opacity: 1; } }
+
+/* 顶端更紧凑，把终端整体上提，并给底部留出安全空隙 */
+body.desktop-shell #tabs { height: 56px; flex: 0 0 56px; }
+body.desktop-shell #tabs .term-avatar { width: 38px; height: 38px; flex: 0 0 38px; }
+body.desktop-shell #tabs .term-avatar svg { width: 22px; height: 22px; }
+body.desktop-shell #tabs .tab { height: 36px; }
+body.desktop-shell #tabs .term-plus { width: 36px; height: 36px; flex: 0 0 36px; font-size: 19px; }
+body.desktop-shell #tabs .term-panel-btn { width: 36px; height: 36px; flex: 0 0 36px; }
+body.desktop-shell #tabs .term-panel-btn svg { width: 20px; height: 20px; }
+body.desktop-shell .term-wrap { inset: 0 10px 8px; padding: 0; }
+
+/* 呼出式侧栏右上角的收起按钮：只在覆盖态出现 */
+body.desktop-shell #btnSsClose { display: none; }
+body.desktop-shell.ss-sidebar #btnSsClose {
+  display: grid; place-items: center; margin-left: auto;
+  width: 32px; height: 32px; border-radius: 8px; border: 1px solid #1d252d;
+  background: #0d141a; color: #b9c5cf; font-size: 13px; line-height: 1;
+}
+body.desktop-shell.ss-sidebar #btnSsClose:hover { background: #16202a; color: #fff; }
+body.desktop-shell.ss-sidebar .account-bar { align-items: center; }
