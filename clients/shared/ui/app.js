@@ -2262,6 +2262,20 @@ function openHostById(hostId, opts) {
   connectHost(host, opts);
 }
 
+/* 终端容器尺寸变化就重新适配：首次显示、侧栏开关、窗口缩放都不再算错行数 */
+function watchTermSize(wrap, fit, sid, term) {
+  if (typeof ResizeObserver !== 'function') return;
+  const ro = new ResizeObserver(() => {
+    if (wrap.classList.contains('hidden')) return;
+    try {
+      fit.fit();
+      native.resize(sid, term.cols, term.rows);
+    } catch {}
+  });
+  ro.observe(wrap);
+  wrap.__ro = ro;
+}
+
 async function connectHost(host, opts) {
   const sid = 't' + ++seq + '_' + Date.now().toString(36);
   const tab = { sid, hostId: host.id, name: (opts && opts.label) || host.name || host.host, status: 'connecting', term: null, fit: null, wrap: null, buffer: '', cmd: '' };
@@ -2283,6 +2297,7 @@ async function connectHost(host, opts) {
   term.open(wrap);
   try { fit.fit(); } catch {}
   tab.term = term; tab.fit = fit;
+  watchTermSize(wrap, fit, sid, term);
 
   term.onData((data) => {
     // Ctrl/Alt 取一次修饰：点亮后，键盘输入的下一个字符也按组合发送
@@ -2932,6 +2947,7 @@ async function connectLocal() {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit); term.open(wrap); try { fit.fit(); } catch {}
   tab.term = term; tab.fit = fit;
+  watchTermSize(wrap, fit, sid, term);
   term.onData((data) => native.localWrite(sid, data));
   term.onResize(({ cols, rows }) => native.localResize && native.localResize(sid, cols, rows));
   term.attachCustomKeyEventHandler((e) => {
@@ -2962,6 +2978,7 @@ function activateTab(sid) {
     hideDesktopPages();
     desktopPage = null;
     closeAccountPopover();
+    closeTermSidebar();
     document.body.classList.add('term-focus');
     $('#tabs').hidden = false;
     $('#statusbar').hidden = false;
@@ -2990,6 +3007,7 @@ function closeTab(sid, keepPage) {
   const tab = tabs.get(sid); if (!tab) return;
   if (tab.local) native.localClose(sid); else native.close(sid);
   try { tab.term.dispose(); } catch {}
+  try { if (tab.wrap && tab.wrap.__ro) tab.wrap.__ro.disconnect(); } catch {}
   tab.wrap.remove();
   tabs.delete(sid);
   if (openTabs.size === 0) $('#welcome').hidden = false;
@@ -3020,6 +3038,9 @@ function renderTabs() {
   const menuBtn = '<button class="icon-btn only-mobile" id="btnMenu" title="主机列表">☰</button>';
   if (!desktopShell) { bar.innerHTML = menuBtn + tabsHtml; return; }
   bar.innerHTML = `
+    <button class="term-side-btn" id="termSideToggle" title="主机列表（不中断会话）" aria-label="主机列表">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg>
+    </button>
     <button class="term-avatar${accountAvatarUrl() ? ' has-img' : ''}" id="termAccount" title="账号">
       ${accountAvatarMarkup(ACCOUNT_USER_ICON)}
     </button>
@@ -3030,6 +3051,8 @@ function renderTabs() {
     </button>`;
   const acc = $('#termAccount');
   if (acc) acc.onclick = (e) => { e.stopPropagation(); toggleAccountPopover(); };
+  const sideToggle = $('#termSideToggle');
+  if (sideToggle) sideToggle.onclick = (e) => { e.stopPropagation(); toggleTermSidebar(); };
   const add = $('#termNew');
   if (add) add.onclick = () => newConnectionModal();
   const panel = $('#termPanelToggle');
@@ -3668,7 +3691,7 @@ function openSyncModal(mode = 'login', preset = {}) {
   const reg = mode === 'register';
   const url = preset.url != null ? preset.url : (state.settings.sync.url || BUILTIN_SYNC_URL);
   const user = preset.user != null ? preset.user : state.settings.sync.username;
-  openModal(`<div class="modal-brand-head"><img class="modal-logo" src="logo.png" alt="云枢" /><h2>${reg ? '注册云枢' : '登录云枢'}</h2></div>
+  openModal(`<div class="modal-brand-head">${desktopShell ? '<button class="modal-back-btn" id="mBack" title="返回主机列表" aria-label="返回主机列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 7.5 12l7 6.5"/></svg></button>' : ''}<img class="modal-logo" src="logo.png" alt="云枢" /><h2>${reg ? '注册云枢' : '登录云枢'}</h2></div>
     <div class="sub">${reg
       ? '用管理员发的邀请码注册，免费版含 5 台主机、2 台设备。'
       : '登录并开通订阅后，主机、私钥、命令历史、传输记录会在 Windows、macOS 与安卓之间同步；SSH 连接本身仍是设备直连。'}</div>
@@ -3681,6 +3704,14 @@ function openSyncModal(mode = 'login', preset = {}) {
     <div class="modal-actions"><button class="ghost" id="mCancel">取消</button><button class="primary" id="mSubmit">${reg ? '注册并登录' : '登录'}</button></div>
     <div style="text-align:center;margin-top:10px"><button class="ghost" id="mSwitch">${reg ? '已有账号，去登录' : '有邀请码？注册新账号'}</button></div>`, (close) => {
     $('#mCancel').onclick = close;
+    const backBtn = $('#mBack');
+    if (backBtn) backBtn.onclick = () => {
+      close();
+      /* 桌面端从登录页返回：终端会话中直接呼出侧栏，不重连；其他页面回主机列表 */
+      if (!desktopShell) return;
+      if (document.body.classList.contains('term-focus')) openTermSidebar();
+      else showHomeView('hosts');
+    };
     $('#mSwitch').onclick = () => {
       const curUrl = SHOW_SERVER_FIELD ? $('#sUrl').value.trim() : BUILTIN_SYNC_URL;
       openSyncModal(reg ? 'login' : 'register', { url: curUrl, user: $('#sUser').value.trim() });
@@ -3706,6 +3737,21 @@ function openSyncModal(mode = 'login', preset = {}) {
 /* ------------------------------ 顶栏 / 侧栏交互 ------------------------------ */
 function toggleSidebar() { $('#sidebar').classList.toggle('open'); }
 function closeSidebar() { if (window.innerWidth <= 860) $('#sidebar').classList.remove('open'); }
+
+/* 桌面壳：终端会话中把侧栏滑出来，主区域自动让位，会话不断开 */
+function openTermSidebar() {
+  if (!desktopShell) { $('#sidebar').classList.add('open'); return; }
+  renderSide();
+  document.body.classList.add('ss-sidebar');
+}
+function closeTermSidebar() {
+  if (!desktopShell) return;
+  document.body.classList.remove('ss-sidebar');
+}
+function toggleTermSidebar() {
+  if (document.body.classList.contains('ss-sidebar')) closeTermSidebar();
+  else openTermSidebar();
+}
 
 /* ------------------------------ 我的账户 ------------------------------ */
 function accountUsername() {
@@ -4244,7 +4290,9 @@ function showHomeView(view) {
     document.body.classList.remove('term-focus');
     for (const t of tabs.values()) t.wrap.classList.add('hidden');
     $('#statusbar').hidden = true;
-    $('#tabs').hidden = true;
+    /* 还有会话时保留顶栏，点标签即可回终端，不必重连 */
+    $('#tabs').hidden = tabs.size === 0;
+    closeTermSidebar();
   }
   activeFilter = '';
   $('#search').value = '';
@@ -4449,6 +4497,7 @@ window.YunshuBack = function () {
   if (side && side.classList.contains('open')) { side.classList.remove('open'); return 'handled'; }
   const sidebar = $('#sidebar');
   if (sidebar && sidebar.classList.contains('open')) { sidebar.classList.remove('open'); return 'handled'; }
+  if (document.body.classList.contains('ss-sidebar')) { closeTermSidebar(); return 'handled'; }
   if (!isMobile()) return 'exit';
   if (mobilePage === 'settings' || mobilePage === 'account' || mobilePage === 'about') { showMobilePage('me'); return 'handled'; }
   if (mobilePage === 'terminal') {
@@ -4486,8 +4535,11 @@ $('#quickConnectInput').addEventListener('keydown', (e) => {
 $('.side-nav').onclick = (e) => {
   const b = e.target.closest('[data-side]');
   if (!b) return;
+  closeTermSidebar();
   showHomeView(b.dataset.side);
 };
+
+$('#btnSsClose').onclick = (e) => { e.stopPropagation(); closeTermSidebar(); };
 
 document.addEventListener('click', (e) => {
   if (window.innerWidth > 860) return;

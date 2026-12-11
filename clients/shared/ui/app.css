@@ -181,6 +181,15 @@ button { cursor: pointer; }
 .modal-brand-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
 .modal-brand-head h2 { margin: 0; }
 .modal-logo { width: 44px; height: 44px; flex: 0 0 44px; display: block; border-radius: 10px; }
+.modal-back-btn {
+  display: none; width: 32px; height: 32px; flex: 0 0 32px; padding: 0;
+  place-items: center; border: 1px solid #233240; border-radius: 8px;
+  background: #0a1016; color: #b9c6d1;
+}
+.modal-back-btn:hover { background: #141d26; border-color: #334657; color: #fff; }
+.modal-back-btn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+body.desktop-shell .modal-back-btn { display: grid; }
+body.desktop-shell .modal-brand-head { gap: 10px; }
 .modal .sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; line-height: 1.7; }
 
 .field { margin-bottom: 12px; }
@@ -2037,3 +2046,45 @@ body.desktop-shell .acct-edit, body.desktop-nav .acct-edit { border-radius: 6px;
   .file-editor-modal { width: calc(100vw - 18px); padding: 16px; }
   .file-editor-modal #editor { height: 58vh; min-height: 260px; font-size: 13px; }
 }
+
+/* ================= Windows / macOS：终端页滑出侧栏，会话不断开 ================= */
+body.desktop-shell.term-focus.ss-sidebar #sidebar {
+  display: flex !important;
+  position: relative;
+  z-index: 30;
+  box-shadow: 22px 0 50px rgba(0, 0, 0, .48);
+}
+body.desktop-shell #tabs .term-side-btn {
+  width: 38px; height: 38px; flex: 0 0 38px; margin-right: 8px;
+  display: grid; place-items: center; padding: 0;
+  border: 1px solid #1d252d; border-radius: 9px; background: #0b1015; color: #cfd9e2;
+}
+body.desktop-shell #tabs .term-side-btn:hover { background: #141c24; border-color: #2a353f; color: #fff; }
+body.desktop-shell #tabs .term-side-btn svg {
+  width: 20px; height: 20px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round;
+}
+/* 只有进入会话（终端页）才需要这个按钮，主机页侧栏本来就露着 */
+body.desktop-shell:not(.term-focus) #tabs .term-side-btn { display: none; }
+
+/* 顶栏更紧凑，终端整体上提；侧栏展开时主区域变窄，ResizeObserver 自动重排 */
+body.desktop-shell #tabs { height: 52px; flex: 0 0 52px; padding: 0 12px; gap: 5px; }
+body.desktop-shell #tabs .term-avatar { width: 36px; height: 36px; flex: 0 0 36px; }
+body.desktop-shell #tabs .term-avatar svg { width: 21px; height: 21px; }
+body.desktop-shell #tabs .tab { height: 34px; }
+body.desktop-shell #tabs .term-plus { width: 34px; height: 34px; flex: 0 0 34px; font-size: 19px; }
+body.desktop-shell #tabs .term-panel-btn { width: 34px; height: 34px; flex: 0 0 34px; }
+body.desktop-shell #tabs .term-panel-btn svg { width: 19px; height: 19px; }
+body.desktop-shell .term-wrap { inset: 0 8px 6px; padding: 0; }
+body.desktop-shell .side-panel { top: 64px; }
+
+/* 侧栏右上角的收起按钮：只在桌面终端展开侧栏时出现 */
+#btnSsClose { display: none; }
+body.desktop-shell #btnSsClose { display: none; }
+body.desktop-shell.ss-sidebar #btnSsClose {
+  display: grid; place-items: center; margin-left: auto;
+  width: 30px; height: 30px; border-radius: 8px; border: 1px solid #1d252d;
+  background: #0d141a; color: #b9c5cf; font-size: 13px; line-height: 1;
+}
+body.desktop-shell.ss-sidebar #btnSsClose:hover { background: #16202a; color: #fff; }
+body.desktop-shell.ss-sidebar .account-bar { align-items: center; }
