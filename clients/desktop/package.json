@@ -34,6 +34,7 @@
       "preload.js",
       "ssh.js",
       "hostkeys.js",
+      "auth-store.js",
       "transport-crypto.js",
       "sftp.js",
       "updater.js",

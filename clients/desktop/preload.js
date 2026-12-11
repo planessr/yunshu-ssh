@@ -52,6 +52,11 @@ contextBridge.exposeInMainWorld('yunshu', {
   },
 
   syncRequest: (opts) => ipcRenderer.invoke('sync:request', opts),
+  desktopAuth: {
+    readSync: () => ipcRenderer.sendSync('auth:read'),
+    write: (data) => ipcRenderer.invoke('auth:write', data),
+    clear: () => ipcRenderer.invoke('auth:clear')
+  },
   exportBackup: (json) => ipcRenderer.invoke('backup:export', json),
   importBackup: () => ipcRenderer.invoke('backup:import'),
 

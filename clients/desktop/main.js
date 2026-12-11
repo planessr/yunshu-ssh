@@ -8,6 +8,7 @@ const ssh = require('./ssh');
 const sftp = require('./sftp');
 const hostkeys = require('./hostkeys');
 const updater = require('./updater');
+const authStore = require('./auth-store');
 
 const VERSION = require('./package.json').version;
 let win = null;
@@ -27,6 +28,7 @@ function prepareUserData() {
   } catch {}
 }
 prepareUserData();
+const desktopAuth = authStore.create(path.join(app.getPath('userData'), 'account-session.json'));
 
 function createWindow() {
   win = new BrowserWindow({
@@ -120,6 +122,9 @@ app.on('before-quit', () => { try { sftp.disposeAll(); } catch {} });
 
 /* ----------------------------- IPC ----------------------------- */
 ipcMain.handle('app:info', () => ({ version: VERSION, platform: process.platform, build: updater.buildInfo().build || 0 }));
+ipcMain.on('auth:read', (e) => { e.returnValue = desktopAuth.read(); });
+ipcMain.handle('auth:write', (e, data) => { desktopAuth.write(data || {}); return { ok: true }; });
+ipcMain.handle('auth:clear', () => { desktopAuth.clear(); return { ok: true }; });
 ipcMain.handle('update:check', () => updater.check());
 ipcMain.handle('update:install', async () => updater.install((p) => emit(p)));
 

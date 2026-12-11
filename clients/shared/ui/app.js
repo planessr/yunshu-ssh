@@ -111,6 +111,48 @@ function persist(immediate) {
   const write = () => localStorage.setItem(KEY, JSON.stringify(state));
   if (immediate) write(); else persistTimer = setTimeout(write, 300);
 }
+
+/** 桌面端登录凭证单独存一份，避免缓存清理或升级后只剩 localStorage 时丢失登录态 */
+function desktopAuthBridge() {
+  return (desktopShell && native && native.desktopAuth && typeof native.desktopAuth.readSync === 'function')
+    ? native.desktopAuth : null;
+}
+function rememberDesktopAuth() {
+  const bridge = desktopAuthBridge();
+  const cfg = state.settings.sync || {};
+  if (!bridge || !cfg.token) return;
+  try {
+    Promise.resolve(bridge.write({
+      token: cfg.token,
+      username: cfg.username || '',
+      url: BUILTIN_SYNC_URL || cfg.url || '',
+      deviceId: state.deviceId
+    })).catch(() => {});
+  } catch {}
+}
+function forgetDesktopAuth() {
+  const bridge = desktopAuthBridge();
+  if (!bridge) return;
+  try { Promise.resolve(bridge.clear()).catch(() => {}); } catch {}
+}
+function restoreDesktopAuth() {
+  const bridge = desktopAuthBridge();
+  if (!bridge) return false;
+  let saved = null;
+  try { saved = bridge.readSync(); } catch { return false; }
+  if (!saved || !saved.token) return false;
+  const cfg = state.settings.sync;
+  if (!cfg.token) {
+    cfg.token = String(saved.token || '');
+    cfg.username = cfg.username || String(saved.username || '');
+    if (SHOW_SERVER_FIELD && saved.url) cfg.url = String(saved.url || '');
+    if (saved.deviceId) state.deviceId = String(saved.deviceId);
+    persist(true);
+    return true;
+  }
+  return false;
+}
+restoreDesktopAuth();
 const uid = () => 'h_' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 const nowIso = () => new Date().toISOString();
 const hexToRgba = (hex, alpha = 1) => {
@@ -481,7 +523,7 @@ const syncApi = {
       } catch {}
     }
     if (res.status === 401) {
-      this.cfg.token = ''; persist(true); this.badge();
+      this.cfg.token = ''; persist(true); forgetDesktopAuth(); this.badge();
       throw new Error('同步登录已失效，请在设置里重新登录');
     }
     if (res.status >= 400 && res.status !== 409) {
@@ -496,14 +538,14 @@ const syncApi = {
     const res = await syncNativeRequest({ url: clean, method: 'POST', path: '/api/register', body: { username, password, inviteCode, deviceId: state.deviceId, deviceName: native.platform } });
     if (res.status !== 200 || !res.data || !res.data.token) throw new Error(scrubServerText((res.data && res.data.error) || '注册失败'));
     this.cfg.url = SHOW_SERVER_FIELD ? clean : ''; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
-    persist(true); this.badge();
+    persist(true); rememberDesktopAuth(); this.badge();
   },
   async login(url, username, password) {
     const clean = (url || BUILTIN_SYNC_URL).replace(/\/+$/, '');
     const res = await syncNativeRequest({ url: clean, method: 'POST', path: '/api/token', body: { username, password, deviceId: state.deviceId, deviceName: native.platform } });
     if (res.status !== 200 || !res.data || !res.data.token) throw new Error(scrubServerText((res.data && res.data.error) || '登录失败'));
     this.cfg.url = SHOW_SERVER_FIELD ? clean : ''; this.cfg.token = res.data.token; this.cfg.username = username; this.cfg.serverUpdatedAt = '';
-    persist(true); this.badge();
+    persist(true); rememberDesktopAuth(); this.badge();
   },
   async pull(silent) {
     if (!this.usable() || this._pulling) return;
@@ -513,7 +555,7 @@ const syncApi = {
       this.cfg.serverUpdatedAt = res.data.updatedAt || '';
       if (res.data.profile) applyAccountProfile(res.data.profile, true);
       if (res.data.blob) mergeSnapshot(JSON.parse(res.data.blob));
-      persist(true);
+      persist(true); rememberDesktopAuth();
       renderSide();
       renderSnippets();
       this.badge('ok');
@@ -1914,6 +1956,7 @@ function renderSettingsPage() {
 async function wipeLocalData() {
   if (!(await confirmBox('清空本地数据', '将删除本机保存的主机、密码、历史和传输记录（服务器上的同步数据不受影响）。', '清空'))) return false;
   localStorage.removeItem(KEY);
+  forgetDesktopAuth();
   state = DEFAULTS();
   persist(true);
   for (const sid of [...tabs.keys()]) closeTab(sid);
@@ -4199,6 +4242,7 @@ function changePasswordModal() {
 function afterAccountDeleted() {
   syncApi.stopAuto();
   localStorage.removeItem(KEY);
+  forgetDesktopAuth();
   state = DEFAULTS();
   persist(true);
   for (const sid of [...tabs.keys()]) closeTab(sid);
@@ -4232,7 +4276,7 @@ function deleteAccountModal() {
 function clearSyncLogin() {
   const cfg = state.settings.sync;
   cfg.token = ''; cfg.username = ''; cfg.serverUpdatedAt = ''; cfg.account = null; cfg.accountError = '';
-  persist(true); syncApi.stopAuto(); syncApi.badge();
+  persist(true); forgetDesktopAuth(); syncApi.stopAuto(); syncApi.badge();
 }
 
 async function logoutAccount() {
@@ -4976,6 +5020,7 @@ renderSide();
 renderAccount();
 renderTabs();
 syncApi.badge();
+if (desktopShell && syncApi.usable()) rememberDesktopAuth();
 if (desktopShell && syncApi.usable()) refreshAccountPage();
 if (isMobile() || desktopNavMode) showMobilePage('control');
 updateMobileChrome();
