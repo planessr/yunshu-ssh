@@ -71,7 +71,26 @@ const DEFAULTS = () => ({
   }
 });
 
+let historyNeedsSave = false;
 let state = load();
+
+/* 清理粘贴/终端控制序列，避免把 ESC[200~、ESC[201~ 等标记记进命令历史 */
+function stripTerminalControls(value) {
+  return String(value == null ? '' : value)
+    .replace(/\x1b\[20[01]~/g, '')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b[()][A-Za-z0-9]/g, '')
+    .replace(/\[20[01]~/g, '');
+}
+
+function sanitizeCommandText(value) {
+  return stripTerminalControls(value)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
+    .trim();
+}
+
 function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
@@ -102,6 +121,13 @@ function load() {
     out.recent = out.recent && typeof out.recent === 'object' && !Array.isArray(out.recent) ? out.recent : {};
     out.recentHidden = out.recentHidden && typeof out.recentHidden === 'object' && !Array.isArray(out.recentHidden) ? out.recentHidden : {};
     if (!['hosts', 'packs', 'keys', 'hostkeys'].includes(out.sideView)) out.sideView = 'hosts';
+    if (!Array.isArray(out.history)) out.history = [];
+    out.history = out.history.map((h) => {
+      if (!h || typeof h !== 'object') return h;
+      const command = sanitizeCommandText(h.command);
+      if (command !== String(h.command == null ? '' : h.command)) historyNeedsSave = true;
+      return { ...h, command };
+    });
     return out;
   } catch { return DEFAULTS(); }
 }
@@ -153,6 +179,7 @@ function restoreDesktopAuth() {
   return false;
 }
 restoreDesktopAuth();
+if (historyNeedsSave) persist(true);
 const uid = () => 'h_' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 const nowIso = () => new Date().toISOString();
 const hexToRgba = (hex, alpha = 1) => {
@@ -928,7 +955,9 @@ function mergeSnapshot(remote) {
   }
   state.hosts = [...hosts.values()];
   state.deletedHosts = [...dels.values()];
-  state.history = mergeList(state.history, remote.history, 500);
+  state.history = mergeList(state.history, remote.history, 500).map((h) => (
+    h && typeof h === 'object' ? { ...h, command: sanitizeCommandText(h.command) } : h
+  ));
   mergePacks(normalizePacks(remote.snippets), remote.deletedPacks);
   mergeKeys(remote.keys, remote.deletedKeys);
   state.transfers = mergeList(state.transfers, remote.transfers, 200);
@@ -2355,7 +2384,9 @@ async function connectHost(host, opts) {
     data = data.replace(/\x1b\[[?>=]?[0-9;:]*[Rc]/g, '');
     if (!data) return;
     native.write(sid, data);
-    for (const ch of data) {
+    // 历史命令只统计可见输入，过滤括号粘贴标记和方向键等 CSI 控制序列
+    const inputForHistory = stripTerminalControls(data);
+    for (const ch of inputForHistory) {
       if (ch === '\r') {
         const cmd = tab.cmd.trim();
         if (cmd) addHistory(host, cmd);
@@ -3302,6 +3333,8 @@ function setStatus(host, text) {
 
 /* ------------------------------ 命令历史 ------------------------------ */
 function addHistory(host, command) {
+  command = sanitizeCommandText(command);
+  if (!command) return;
   state.history.unshift({ id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), hostId: host.id, hostName: host.name || host.host, command, createdAt: nowIso() });
   state.history = state.history.slice(0, 500);
   persist(); syncApi.schedule();
@@ -3309,6 +3342,8 @@ function addHistory(host, command) {
 
 function addHistoryBulk(host, commands) {
   if (!commands || !commands.length) return;
+  commands = commands.map(sanitizeCommandText).filter(Boolean);
+  if (!commands.length) return;
   const at = nowIso();
   commands.forEach((command, i) => {
     state.history.unshift({
@@ -3361,7 +3396,11 @@ $('#btnPanelRefresh').onclick = () => {
 
 function renderPanelHistory() {
   const q = ($('#panelHistorySearch').value || '').trim().toLowerCase();
-  const rows = state.history.filter((h) => !q || String(h.command || '').toLowerCase().includes(q) || String(h.hostName || '').toLowerCase().includes(q)).slice(0, 200);
+  const rows = state.history
+    .filter(Boolean)
+    .map((h) => ({ ...h, command: sanitizeCommandText(h.command) }))
+    .filter((h) => h.command && (!q || h.command.toLowerCase().includes(q) || String(h.hostName || '').toLowerCase().includes(q)))
+    .slice(0, 200);
   $('#panelHistoryList').innerHTML = rows.length ? rows.map((h) => `
     <div class="panel-history-row" data-history-id="${esc(h.id)}">
       <span class="fi">›</span>
@@ -3579,6 +3618,8 @@ function historyCommandTarget() {
 }
 
 function executeHistoryCommand(command) {
+  command = sanitizeCommandText(command);
+  if (!command) return;
   const t = historyCommandTarget(); if (!t) return;
   const host = activeHost();
   if (host) addHistory(host, command);
@@ -3588,6 +3629,8 @@ function executeHistoryCommand(command) {
 }
 
 function pasteHistoryCommand(command) {
+  command = sanitizeCommandText(command);
+  if (!command) return;
   const t = historyCommandTarget(); if (!t) return;
   termWrite(t, command);
   if (t.cmd != null) t.cmd = command;
@@ -3609,8 +3652,13 @@ function openHistoryCommandActions(command) {
 }
 
 function openCommandHistory() {
+  const rows = state.history
+    .filter(Boolean)
+    .map((h) => ({ ...h, command: sanitizeCommandText(h.command) }))
+    .filter((h) => h.command)
+    .slice(0, 200);
   openModal(`<h2>命令历史</h2><div class="sub">只记录回车执行的命令，最多 500 条；快捷指令和这里点选的命令也会记录，登录云枢后跨设备共享。</div>
-    <div class="file-list" style="max-height:56vh">${state.history.length ? state.history.slice(0, 200).map((h) => `
+    <div class="file-list" style="max-height:56vh">${rows.length ? rows.map((h) => `
       <div class="file-row" data-cmd="${esc(h.command)}"><span class="fi">›</span>
         <span class="fname">${esc(h.command)}</span>
         <span class="fsize">${esc(h.hostName)} · ${esc(fmtTime(h.createdAt))}</span>
